@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { OBJECTS, pinModeSet } from './objects.js';
+import { OBJECTS } from './objects.js';
 import { XPBDBagSolver } from './xpbdSolver.js';
 import { solidifyShell } from './solidify.js';
 import { writeBinaryStl } from './printable.js';
@@ -773,7 +773,7 @@ function renderPinSeg() {
 function showPinModeFromSolver() {
   const pinned = solver.pinnedSet();
   const match = OBJECTS[currentObj].pinModes.find((m) => {
-    const s = pinModeSet(solver.pinGroups, m);
+    const s = pinSetFor(m);
     return s.size === pinned.size && [...s].every((i) => pinned.has(i));
   });
   if (match) {
@@ -794,15 +794,81 @@ function pinsChangedByHand() {
 function placeObject() {
   const custom = pinModeId === 'custom';
   OBJECTS[currentObj].place(solver, custom ? [] : currentPinMode().groups);
-  if (custom) solver.setPinnedSet(customPins);
+  solver.setPinnedSet(custom ? customPins : pinSetFor(currentPinMode()));
 }
 
 /** Applies the selected mode (the bag's warm-up always holds both handles; it is applied when it ends). */
 function applyPinMode() {
   if (solver.isWarmingUp()) return;
-  if (pinModeId === 'custom') solver.setPinnedSet(customPins);
-  else solver.setPinnedGroups(currentPinMode().groups);
+  solver.setPinnedSet(pinModeId === 'custom' ? customPins : pinSetFor(currentPinMode()));
 }
+
+/**
+ * Vertices held by a pin mode, after the grip size: each group keeps only the share of its
+ * points closest to its own centre (in the rest shape), at least one.
+ */
+let gripFraction = 1;
+function pinSetFor(mode) {
+  const out = new Set();
+  const R = solver.restPos;
+  for (const g of mode.groups) {
+    const idx = solver.pinGroups[g] ?? [];
+    if (!idx.length) continue;
+    const keep = Math.max(1, Math.round(idx.length * gripFraction));
+    if (keep >= idx.length) {
+      for (const i of idx) out.add(i);
+      continue;
+    }
+    const c = [0, 0, 0];
+    for (const i of idx) for (let k = 0; k < 3; k++) c[k] += R[3 * i + k] / idx.length;
+    const byDist = [...idx].sort((a, b) => {
+      const da = (R[3 * a] - c[0]) ** 2 + (R[3 * a + 1] - c[1]) ** 2 + (R[3 * a + 2] - c[2]) ** 2;
+      const db = (R[3 * b] - c[0]) ** 2 + (R[3 * b + 1] - c[1]) ** 2 + (R[3 * b + 2] - c[2]) ** 2;
+      return da - db;
+    });
+    for (let k = 0; k < keep; k++) out.add(byDist[k]);
+  }
+  return out;
+}
+
+document.getElementById('sliderGrip').addEventListener('input', (e) => {
+  gripFraction = parseFloat(e.target.value) / 100;
+  if (pinModeId !== 'custom') applyPinMode();
+});
+
+document.getElementById('btnReleaseAll').addEventListener('click', () => {
+  endBagDrag();
+  const loose = OBJECTS[currentObj].pinModes.find((m) => m.groups.length === 0);
+  if (loose) pinModeId = loose.id;
+  else {
+    pinModeId = 'custom';
+    customPins = new Set();
+  }
+  for (const b of document.querySelectorAll('#pinSeg button')) b.classList.toggle('active', b.dataset.pin === pinModeId);
+  document.getElementById('pinHint').textContent = '';
+  if (!solver.isWarmingUp()) solver.setPinnedSet(new Set());
+});
+
+// Right click on a fixed point releases it, whatever the mouse tool
+renderer.domElement.addEventListener('contextmenu', (e) => {
+  updatePointer(e);
+  raycaster.setFromCamera(pointer, camera);
+  const hits = raycaster.intersectObject(bagMesh);
+  if (!hits.length) return;
+  const f = hits[0].faceIndex;
+  let best = -1, bestD = Infinity;
+  for (let k = 0; k < 3; k++) {
+    const v = bagData.indices[3 * f + k];
+    const d = hits[0].point.distanceToSquared(new THREE.Vector3(solver.pos[3 * v], solver.pos[3 * v + 1], solver.pos[3 * v + 2]));
+    if (d < bestD) { bestD = d; best = v; }
+  }
+  const cluster = verticesNear(best, Math.max(0.03, 2.5 * solver.meanEdge), true);
+  if (!cluster.length) return;
+  e.preventDefault();
+  endBagDrag();
+  solver.releaseVertices(cluster);
+  pinsChangedByHand();
+});
 
 // Pin tool: what a click on the film does
 document.getElementById('toolSeg').addEventListener('click', (e) => {

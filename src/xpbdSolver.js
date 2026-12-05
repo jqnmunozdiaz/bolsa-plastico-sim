@@ -874,6 +874,11 @@ export class XPBDBagSolver {
       else if (q.type === 'sphere') grow(q.c, q.r);
       else if (q.type === 'capsule') { grow(q.a, q.r); grow(q.b, q.r); }
       else if (q.type === 'cyl') { grow([q.c[0], q.y0, q.c[1]], q.r); grow([q.c[0], q.y1, q.c[1]], q.r); }
+      else if (q.type === 'mesh') {
+        const b = this._meshGrid(q, 0.006 / s);
+        grow(b.min, 0);
+        grow(b.max, 0);
+      }
     }
     // Per-piece bounding boxes (local, grown by the margin) to skip far pieces quickly
     const m = 0.006 / s;
@@ -883,6 +888,7 @@ export class XPBDBagSolver {
       if (q.type === 'box') { a = q.c.map((v, i) => v - q.h[i]); b = q.c.map((v, i) => v + q.h[i]); }
       else if (q.type === 'sphere') { a = q.c.map((v) => v - q.r); b = q.c.map((v) => v + q.r); }
       else if (q.type === 'capsule') { a = q.a.map((v, i) => Math.min(v, q.b[i]) - q.r); b = q.a.map((v, i) => Math.max(v, q.b[i]) + q.r); }
+      else if (q.type === 'mesh') { a = q._grid.min; b = q._grid.max; }
       else { a = [q.c[0] - q.r, q.y0, q.c[1] - q.r]; b = [q.c[0] + q.r, q.y1, q.c[1] + q.r]; }
       for (let i = 0; i < 3; i++) { pb[6 * k + i] = a[i] - m; pb[6 * k + 3 + i] = b[i] + m; }
     });
@@ -951,11 +957,142 @@ export class XPBDBagSolver {
           if (r < 1e-9) { N[0] = 1; } else { N[0] = ex / r; N[2] = ez / r; }
           lx = q.c[0] + N[0] * R; lz = q.c[1] + N[2] * R;
         }
+      } else if (q.type === 'mesh') {
+        if (!this._pushOutMesh(q, lx, ly, lz, m, N)) continue;
+        lx = this._meshOut[0]; ly = this._meshOut[1]; lz = this._meshOut[2];
       } else continue;
       hit = true;
     }
     L[0] = lx; L[1] = ly; L[2] = lz;
     return hit;
+  }
+
+  /**
+   * Signed distance field of a triangle-mesh obstacle, built once: a grid (4 mm, local units)
+   * around the surface storing the distance to the closest triangle, negative inside. Only a
+   * narrow band near the surface is computed exactly; farther cells hold +/-band. Queries are a
+   * few array reads, whatever the mesh detail. Also returns the bounds.
+   */
+  _meshGrid(q, m) {
+    const band = Math.max(0.02, 2 * m);
+    if (q._grid && q._grid.band >= band) return q._grid;
+    const tris = q.tris, T = tris.length / 9;
+    const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+    for (let o = 0; o < tris.length; o += 3) {
+      for (let k = 0; k < 3; k++) {
+        if (tris[o + k] < mn[k]) mn[k] = tris[o + k];
+        if (tris[o + k] > mx[k]) mx[k] = tris[o + k];
+      }
+    }
+    const hgrid = 0.004;
+    const o0 = mn.map((v) => v - band - hgrid);
+    const dims = [0, 1, 2].map((k) => Math.ceil((mx[k] - mn[k] + 2 * band + 2 * hgrid) / hgrid) + 1);
+    const [nx, ny, nz] = dims;
+    const dist = new Float32Array(nx * ny * nz).fill(band);
+    const sideCos = new Float32Array(nx * ny * nz); // |cos| of the deciding triangle (tie-break)
+    const sign = new Int8Array(nx * ny * nz).fill(1);
+    const cp = new Float64Array(3);
+    for (let t = 0; t < T; t++) {
+      const o = 9 * t;
+      const ax = tris[o], ay = tris[o + 1], az = tris[o + 2];
+      const ux = tris[o + 3] - ax, uy = tris[o + 4] - ay, uz = tris[o + 5] - az;
+      const vx = tris[o + 6] - ax, vy = tris[o + 7] - ay, vz = tris[o + 8] - az;
+      let fnx = uy * vz - uz * vy, fny = uz * vx - ux * vz, fnz = ux * vy - uy * vx;
+      const fl = Math.hypot(fnx, fny, fnz);
+      if (fl < 1e-18) continue;
+      fnx /= fl; fny /= fl; fnz /= fl;
+      const lo = [0, 1, 2].map((k) => Math.max(0, Math.floor((Math.min(tris[o + k], tris[o + 3 + k], tris[o + 6 + k]) - band - o0[k]) / hgrid)));
+      const hi = [0, 1, 2].map((k) => Math.min(dims[k] - 1, Math.ceil((Math.max(tris[o + k], tris[o + 3 + k], tris[o + 6 + k]) + band - o0[k]) / hgrid)));
+      for (let i = lo[0]; i <= hi[0]; i++) {
+        const px = o0[0] + i * hgrid;
+        for (let j = lo[1]; j <= hi[1]; j++) {
+          const py = o0[1] + j * hgrid;
+          for (let k = lo[2]; k <= hi[2]; k++) {
+            const pz = o0[2] + k * hgrid;
+            this._closestOnTri(tris, o, px, py, pz, cp);
+            const dx = px - cp[0], dy = py - cp[1], dz = pz - cp[2];
+            const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            const idx = (i * ny + j) * nz + k;
+            if (d > dist[idx] + 1e-7) continue;
+            const along = dx * fnx + dy * fny + dz * fnz;
+            const c = d > 1e-9 ? Math.abs(along) / d : 1;
+            if (d < dist[idx] - 1e-7 || c > sideCos[idx]) {
+              dist[idx] = d;
+              sideCos[idx] = c;
+              sign[idx] = along >= 0 ? 1 : -1;
+            }
+          }
+        }
+      }
+    }
+    const sdf = new Float32Array(nx * ny * nz);
+    for (let i = 0; i < sdf.length; i++) sdf[i] = dist[i] * sign[i];
+    q._grid = { band, h: hgrid, o: o0, nx, ny, nz, sdf, min: mn.map((v) => v - band), max: mx.map((v) => v + band) };
+    return q._grid;
+  }
+
+  /** Closest point on triangle `o` (in tris) to p (Ericson, Real-Time Collision Detection 5.1.5). */
+  _closestOnTri(tris, o, px, py, pz, out) {
+    const ax = tris[o], ay = tris[o + 1], az = tris[o + 2];
+    const abx = tris[o + 3] - ax, aby = tris[o + 4] - ay, abz = tris[o + 5] - az;
+    const acx = tris[o + 6] - ax, acy = tris[o + 7] - ay, acz = tris[o + 8] - az;
+    const apx = px - ax, apy = py - ay, apz = pz - az;
+    const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
+    if (d1 <= 0 && d2 <= 0) { out[0] = ax; out[1] = ay; out[2] = az; return; }
+    const bpx = apx - abx, bpy = apy - aby, bpz = apz - abz;
+    const d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
+    if (d3 >= 0 && d4 <= d3) { out[0] = ax + abx; out[1] = ay + aby; out[2] = az + abz; return; }
+    const vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); out[0] = ax + abx * v; out[1] = ay + aby * v; out[2] = az + abz * v; return; }
+    const cpx = apx - acx, cpy = apy - acy, cpz = apz - acz;
+    const d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
+    if (d6 >= 0 && d5 <= d6) { out[0] = ax + acx; out[1] = ay + acy; out[2] = az + acz; return; }
+    const vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); out[0] = ax + acx * w; out[1] = ay + acy * w; out[2] = az + acz * w; return; }
+    const va = d3 * d6 - d5 * d4;
+    if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+      const w = (d4 - d3) / (d4 - d3 + (d5 - d6));
+      out[0] = ax + abx + (acx - abx) * w; out[1] = ay + aby + (acy - aby) * w; out[2] = az + abz + (acz - abz) * w;
+      return;
+    }
+    const den = 1 / (va + vb + vc), v = vb * den, w = vc * den;
+    out[0] = ax + abx * v + acx * w; out[1] = ay + aby * v + acy * w; out[2] = az + abz * v + acz * w;
+  }
+
+  /** Trilinear sample of the obstacle's distance field (local units). */
+  _sdfAt(g, x, y, z) {
+    const fx = (x - g.o[0]) / g.h, fy = (y - g.o[1]) / g.h, fz = (z - g.o[2]) / g.h;
+    let i = Math.floor(fx), j = Math.floor(fy), k = Math.floor(fz);
+    if (i < 0 || j < 0 || k < 0 || i >= g.nx - 1 || j >= g.ny - 1 || k >= g.nz - 1) return g.band;
+    const tx = fx - i, ty = fy - j, tz = fz - k;
+    const s = g.sdf, ny = g.ny, nz = g.nz;
+    const at = (a, b, c) => s[((i + a) * ny + (j + b)) * nz + (k + c)];
+    const c00 = at(0, 0, 0) * (1 - tx) + at(1, 0, 0) * tx, c10 = at(0, 1, 0) * (1 - tx) + at(1, 1, 0) * tx;
+    const c01 = at(0, 0, 1) * (1 - tx) + at(1, 0, 1) * tx, c11 = at(0, 1, 1) * (1 - tx) + at(1, 1, 1) * tx;
+    return (c00 * (1 - ty) + c10 * ty) * (1 - tz) + (c01 * (1 - ty) + c11 * ty) * tz;
+  }
+
+  /**
+   * Pushes a point out of a triangle-mesh obstacle using its distance field: if it is closer
+   * than m (or inside, within the band), it moves along the field's gradient to distance m.
+   * Result in this._meshOut, normal in N.
+   */
+  _pushOutMesh(q, px, py, pz, m, N) {
+    const g = q._grid;
+    const d = this._sdfAt(g, px, py, pz);
+    if (d >= m || d <= -g.band + 1e-6) return false;
+    const e = g.h * 0.5;
+    let gx = this._sdfAt(g, px + e, py, pz) - this._sdfAt(g, px - e, py, pz);
+    let gy = this._sdfAt(g, px, py + e, pz) - this._sdfAt(g, px, py - e, pz);
+    let gz = this._sdfAt(g, px, py, pz + e) - this._sdfAt(g, px, py, pz - e);
+    const gl = Math.hypot(gx, gy, gz);
+    if (gl < 1e-12) return false;
+    gx /= gl; gy /= gl; gz /= gl;
+    N[0] = gx; N[1] = gy; N[2] = gz;
+    const out = this._meshOut ?? (this._meshOut = new Float64Array(3));
+    const push = m - d;
+    out[0] = px + gx * push; out[1] = py + gy * push; out[2] = pz + gz * push;
+    return true;
   }
 
   /**

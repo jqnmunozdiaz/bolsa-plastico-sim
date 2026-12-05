@@ -145,6 +145,9 @@ export function obstacleBounds(parts) {
     } else if (q.type === 'cyl') {
       add([q.c[0], q.y0, q.c[1]], [q.r, 0, q.r]);
       add([q.c[0], q.y1, q.c[1]], [q.r, 0, q.r]);
+    } else if (q.type === 'mesh') {
+      const t = q.tris;
+      for (let i = 0; i < t.length; i += 3) add([t[i], t[i + 1], t[i + 2]], [0, 0, 0]);
     }
   }
   return { min: mn, max: mx };

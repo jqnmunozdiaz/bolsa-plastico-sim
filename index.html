@@ -400,11 +400,24 @@
           <div class="ctl ctl-check" data-info="Dibuja un punto naranja en cada vértice fijo.">
             <div class="ctl-head"><label for="chkShowPins">Mostrar puntos fijos</label><input type="checkbox" id="chkShowPins" checked /></div>
           </div>
+          <div class="ctl" data-info="Con cuántos puntos se sujeta cada asa, esquina o borde del preajuste. <b>100 %</b> = todos (el asa entera agarrada); valores bajos = solo los puntos más cercanos al centro del agarre, hasta <b>uno solo</b>. Menos puntos = un agarre más pequeño y la tela cuelga más libre.">
+            <div class="ctl-head"><label for="sliderGrip">Tamaño del agarre</label></div>
+            <input type="range" id="sliderGrip" min="1" max="100" step="1" value="100" data-unit="%" />
+          </div>
+          <div class="ctl" data-info="Suelta todos los puntos fijos a la vez: la tela cae. También puedes soltar un punto concreto con <b>clic derecho</b> sobre él (con cualquier herramienta) o con un clic en modo <b>Fijar / soltar</b>.">
+            <button class="action-btn wide" id="btnReleaseAll" title="Suelta todos los puntos fijos">Soltar todos los puntos fijos</button>
+          </div>
 
           <div class="section-title">Obstáculo</div>
           <div class="ctl" style="border-top:none" data-info="Un objeto sólido sobre el que cae la tela: formas simples (esfera, bloque, cilindro) u objetos cotidianos (mesa con patas, silla, impresora 3D, bicicleta, botella). Cada uno trae una escala que encaja con telas de 50–70 cm. Ejemplos: <b>mantel</b> = Lámina + Suelta + Mesa; <b>sábana sobre la bici</b> = Lámina + Suelta + Bicicleta; <b>funda de botella</b> = Tela redonda + Suelta + Botella. Las telas sueltas empiezan por encima del obstáculo; pulsa <b>Re-simular pose</b> para dejarlas caer. No se incluye en el STL.">
             <div class="ctl-head"><label for="colType">Tipo</label><span class="ctl-hint" id="colSizeHint" style="margin-left:auto"></span></div>
             <select id="colType" class="ctl-select"></select>
+          </div>
+          <div class="ctl" id="customStlRow" hidden data-info="Tu propio objeto en STL (por ejemplo, un retrato o un busto) como obstáculo. Se ajusta solo: de pie sobre el suelo, centrado y con 35 cm en su dimensión mayor (cámbialo con <b>Escala</b>). El archivo se lee solo en tu navegador, no se sube a ningún sitio. Para cubrirlo con una tela: <b>Lámina</b> + <b>Suelta</b> y <b>Re-simular pose</b>. No se guarda en las escenas ni en los enlaces compartidos (hay que volver a cargarlo).">
+            <div class="ctl-head"><span class="ctl-name">Archivo</span><span class="ctl-hint" id="stlName" style="margin-left:auto">ninguno</span></div>
+            <button class="action-btn wide" id="btnLoadStl" title="Elige un archivo STL de tu ordenador">Cargar STL…</button>
+            <input type="file" id="fileStl" accept=".stl,model/stl,application/sla" hidden />
+            <div class="ctl-head" style="margin-top:6px"><label for="chkStlZUp">Z hacia arriba en el archivo</label><input type="checkbox" id="chkStlZUp" checked style="margin-left:auto" /></div>
           </div>
           <div class="ctl" data-info="Tamaño del obstáculo respecto a su tamaño real (1 = real: mesa de 120 × 80 cm, silla de 90 cm de alto, bicicleta de 1,7 m, botella de 30 cm). Al elegir un obstáculo se pone una escala adecuada para las telas del simulador.">
             <div class="ctl-head"><label for="sliderColScale">Escala</label></div>
