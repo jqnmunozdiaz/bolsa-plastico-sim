@@ -57,7 +57,7 @@ export const MATERIAL_PRESETS = [
   {
     id: 'latex',
     name: 'Goma fina (látex)',
-    density: 300, bend: 0.5, stretch: 0.3, plasticity: 0, cd: 1.0, friction: 0.9,
+    density: 300, bend: 4.5, stretch: 0.3, plasticity: 0, cd: 1.0, friction: 0.9, // 0.3 mm latex: E·t³/12 ≈ 4.5 µN·m
     look: { bagColor: '#f97316', opacity: 1, shine: 0.5, metal: 0 },
   },
 ];

@@ -645,7 +645,11 @@ export class XPBDBagSolver {
     const damp = Math.exp(-Math.max(0, P.viscosity) * sdt); // viscous damping per substep
     // XPBD compliances (inverse stiffness) divided by the substep squared
     const stretchAlpha = 1 / (Math.max(1, P.stretchStiffness) * sdt * sdt);
-    const bendAlphaScale = 1 / (Math.max(1e-10, P.bendStiffness) * sdt * sdt); // ÷ per-hinge geometry
+    // The mesh cannot show wrinkles smaller than one cell: a film so soft that its own weight
+    // would fold it over less than one cell (elastogravity length (D / rho g)^(1/3)) just
+    // zig-zags triangle by triangle. Use at least the bending stiffness that avoids that.
+    const minBend = Math.max(0, P.density) * Math.abs(P.gravity) * this.meanEdge ** 3;
+    const bendAlphaScale = 1 / (Math.max(1e-10, P.bendStiffness, minBend) * sdt * sdt); // ÷ per-hinge geometry
 
     this._st = { dt, substeps, sdt, N, press, gx, gy, gz, damp, stretchAlpha, bendAlphaScale, P };
   }
