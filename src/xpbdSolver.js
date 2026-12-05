@@ -58,6 +58,11 @@ export class XPBDBagSolver {
     }
     const edgeRatio = Math.sqrt(restArea / this.numTris / 9.757e-5);
     this.meanEdge = Math.sqrt((2 * restArea) / this.numTris); // typical edge length (m)
+    // Self-collision ignores pairs that are close in the rest shape (the same piece of film) and
+    // pairs with a fixed vertex: where film is bunched (handle tips held together) they would
+    // push each other forever and make that area flicker
+    this.selfRestExcl = 2.5 * this.meanEdge;
+    this.skipPinnedSelf = true;
     // Smaller hinges see smaller angles for the same curvature -> lower the plastic yield angle
     this.yieldAngle = 0.26 * edgeRatio;
     // Allow more candidates per hash cell when the mesh is denser
@@ -1191,6 +1196,8 @@ export class XPBDBagSolver {
    */
   _solvePointTriangle() {
     const h = 0.005; // minimum film-film distance (m)
+    const skipPinned = this.skipPinnedSelf ?? true;
+    const restExcl2 = (this.selfRestExcl ?? 0) ** 2;
     const p = this.pos, q = this.prevPos, I = this.indices, T = this.numTris, N = this.numVerts;
     const cell = Math.max(0.012, (this.ptCell ?? 2) * this.meanEdge);
     const inv = 1 / cell;
@@ -1254,6 +1261,16 @@ export class XPBDBagSolver {
         if (mark[ia] === i || mark[ib] === i || mark[ic] === i) continue;
         const wa = this.invMass[ia], wb = this.invMass[ib], wc = this.invMass[ic];
         if (wi + wa + wb + wc === 0) continue;
+        if (skipPinned && (wi === 0 || wa === 0 || wb === 0 || wc === 0)) continue;
+        if (restExcl2 > 0) {
+          const R = this.restPos;
+          let close = false;
+          for (const vv of [ia, ib, ic]) {
+            const qx = R[3 * vv] - R[ix], qy = R[3 * vv + 1] - R[ix + 1], qz = R[3 * vv + 2] - R[ix + 2];
+            if (qx * qx + qy * qy + qz * qz < restExcl2) close = true;
+          }
+          if (close) continue;
+        }
         const a = 3 * ia, b = 3 * ib, c = 3 * ic;
         // Triangle normal now
         const e1x = p[b] - p[a], e1y = p[b + 1] - p[a + 1], e1z = p[b + 2] - p[a + 2];
@@ -1297,6 +1314,9 @@ export class XPBDBagSolver {
 
   _solveSelfCollision() {
     const N = this.numVerts;
+    const skipPinned = this.skipPinnedSelf ?? true;
+    const restExcl2 = (this.selfRestExcl ?? 0) ** 2;
+    const R = this.restPos;
     const thickness = this.params.thickness;
     const thicknessSq = thickness * thickness;
     const invCell = 1.0 / (thickness * 1.6);
@@ -1357,6 +1377,11 @@ export class XPBDBagSolver {
               const wj = this.invMass[j];
               const wSum = wi + wj;
               if (wSum === 0) continue;
+              if (skipPinned && (wi === 0 || wj === 0)) continue;
+              if (restExcl2 > 0) {
+                const qx = R[3 * j] - R[3 * i], qy = R[3 * j + 1] - R[3 * i + 1], qz = R[3 * j + 2] - R[3 * i + 2];
+                if (qx * qx + qy * qy + qz * qz < restExcl2) continue;
+              }
 
               const rx = this.pos[3 * j] - px;
               const ry = this.pos[3 * j + 1] - py;
