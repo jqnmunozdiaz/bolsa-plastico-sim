@@ -68,6 +68,7 @@ export class SimHistory {
     s.vel.set(buf.subarray(this.off.vel, this.off.vel + N3));
     s.bendRestAngle.set(buf.subarray(this.off.bend, this.off.bend + s.numBending));
     s.extForces.fill(0);
+    s._pinVersion = (s._pinVersion ?? 0) + 1; // fixed points change below
     const N = s.numVerts;
     for (let f = 0; f < this.flagFloats; f++) {
       const bits = buf[this.off.pin + f] | 0;

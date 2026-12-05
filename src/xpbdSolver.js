@@ -61,8 +61,9 @@ export class XPBDBagSolver {
     // Self-collision ignores pairs that are close in the rest shape (the same piece of film) and
     // pairs with a fixed vertex: where film is bunched (handle tips held together) they would
     // push each other forever and make that area flicker
-    this.selfRestExcl = 2.5 * this.meanEdge;
+    this.selfRestExcl = 0; // optional extra exclusion by rest distance (off: it also hid front/back faces)
     this.skipPinnedSelf = true;
+    this.nearPinRings = 4; // self-collision is off within this many mesh rings of a fixed vertex
     // Smaller hinges see smaller angles for the same curvature -> lower the plastic yield angle
     this.yieldAngle = 0.26 * edgeRatio;
     // Allow more candidates per hash cell when the mesh is denser
@@ -181,6 +182,21 @@ export class XPBDBagSolver {
     this.exclStart[N] = off;
     this.exclMark = new Int32Array(N).fill(-1);
 
+    // 1-ring neighbours (CSR), used to find the film bunched around fixed points
+    this.nbStart = new Int32Array(N + 1);
+    let nbTotal = 0;
+    for (let i = 0; i < N; i++) nbTotal += adj1[i].size;
+    this.nbIdx = new Int32Array(nbTotal);
+    let nb = 0;
+    for (let i = 0; i < N; i++) {
+      this.nbStart[i] = nb;
+      for (const j of adj1[i]) this.nbIdx[nb++] = j;
+    }
+    this.nbStart[N] = nb;
+    this.nearPin = new Uint8Array(N);
+    this._pinVersion = 0;
+    this._nearPinVersion = -1;
+
     // Per-frame aerodynamic impulses and pressure forces (reused to avoid allocations)
     this.aeroForces = new Float32Array(N * 3);
     this.pressForces = new Float32Array(N * 3);
@@ -289,8 +305,33 @@ export class XPBDBagSolver {
     );
   }
 
+  /**
+   * Marks the film within a few mesh rings (measured along the film) of any fixed vertex. Fixed
+   * points are often gathered together (bag handles), so nearby film is bunched on purpose:
+   * self-collision there would push it apart forever and make it flicker.
+   */
+  _updateNearPin() {
+    if (this._nearPinVersion === this._pinVersion) return;
+    this._nearPinVersion = this._pinVersion;
+    const N = this.numVerts, near = this.nearPin;
+    near.fill(0);
+    let frontier = [];
+    for (let i = 0; i < N; i++) if (this.pinned[i]) { near[i] = 1; frontier.push(i); }
+    for (let ring = 0; ring < this.nearPinRings && frontier.length; ring++) {
+      const next = [];
+      for (const i of frontier) {
+        for (let e = this.nbStart[i]; e < this.nbStart[i + 1]; e++) {
+          const j = this.nbIdx[e];
+          if (!near[j]) { near[j] = 1; next.push(j); }
+        }
+      }
+      frontier = next;
+    }
+  }
+
   /** Fixes the given vertices where they are now. */
   pinVertices(list) {
+    this._pinVersion++;
     for (const i of list) {
       if (this.pinned[i]) continue;
       this.pinned[i] = 1;
@@ -305,6 +346,7 @@ export class XPBDBagSolver {
 
   /** Releases the given vertices (they become ordinary film again). */
   releaseVertices(list) {
+    this._pinVersion++;
     for (const i of list) {
       if (!this.pinned[i]) continue;
       this.pinned[i] = 0;
@@ -335,6 +377,7 @@ export class XPBDBagSolver {
   }
 
   clearPins() {
+    this._pinVersion++;
     this.pinned.fill(0);
     this.invMass.set(this.baseInvMass);
   }
@@ -373,6 +416,7 @@ export class XPBDBagSolver {
 
     pinGroup(this.leftTipIndices, leftOffset);
     pinGroup(this.rightTipIndices, rightOffset);
+    this._pinVersion++;
   }
 
   /**
@@ -1339,6 +1383,8 @@ export class XPBDBagSolver {
     const h = 0.005; // minimum film-film distance (m)
     const skipPinned = this.skipPinnedSelf ?? true;
     const restExcl2 = (this.selfRestExcl ?? 0) ** 2;
+    this._updateNearPin();
+    const near = this.nearPin;
     const p = this.pos, q = this.prevPos, I = this.indices, T = this.numTris, N = this.numVerts;
     const cell = Math.max(0.012, (this.ptCell ?? 2) * this.meanEdge);
     const inv = 1 / cell;
@@ -1402,7 +1448,7 @@ export class XPBDBagSolver {
         if (mark[ia] === i || mark[ib] === i || mark[ic] === i) continue;
         const wa = this.invMass[ia], wb = this.invMass[ib], wc = this.invMass[ic];
         if (wi + wa + wb + wc === 0) continue;
-        if (skipPinned && (wi === 0 || wa === 0 || wb === 0 || wc === 0)) continue;
+        if (skipPinned && (wi === 0 || wa === 0 || wb === 0 || wc === 0 || near[i] || near[ia] || near[ib] || near[ic])) continue;
         if (restExcl2 > 0) {
           const R = this.restPos;
           let close = false;
@@ -1458,6 +1504,8 @@ export class XPBDBagSolver {
     const skipPinned = this.skipPinnedSelf ?? true;
     const restExcl2 = (this.selfRestExcl ?? 0) ** 2;
     const R = this.restPos;
+    this._updateNearPin();
+    const near = this.nearPin;
     const thickness = this.params.thickness;
     const thicknessSq = thickness * thickness;
     const invCell = 1.0 / (thickness * 1.6);
@@ -1518,7 +1566,7 @@ export class XPBDBagSolver {
               const wj = this.invMass[j];
               const wSum = wi + wj;
               if (wSum === 0) continue;
-              if (skipPinned && (wi === 0 || wj === 0)) continue;
+              if (skipPinned && (wi === 0 || wj === 0 || near[i] || near[j])) continue;
               if (restExcl2 > 0) {
                 const qx = R[3 * j] - R[3 * i], qy = R[3 * j + 1] - R[3 * i + 1], qz = R[3 * j + 2] - R[3 * i + 2];
                 if (qx * qx + qy * qy + qz * qz < restExcl2) continue;
