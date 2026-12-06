@@ -125,7 +125,11 @@ scene.add(floorMesh);
 const SOLVER_FIXED = { thickness: 0.0085, floorY: -0.04, substeps: 7 };
 
 let currentObj = 'bag';
-let currentRes = 'low';
+let currentRes = 'low'; // resolution of the mesh on screen
+const SIM_RES = 'low'; // the physics always runs on the light mesh
+let detailRes = 'high'; // mesh shown while paused (resolution selector)
+let refined = null; // while paused at detailRes: the light simulation kept aside, and a snapshot
+let refineTimer = null;
 let pinModeId = OBJECTS.bag.pinModes[0].id;
 let collider = null; // obstacle controls + mesh (set up before the first object is built)
 let customPins = new Set(); // fixed vertices chosen by hand (pin mode 'custom')
@@ -218,18 +222,17 @@ function syncGeometry() {
 }
 
 /**
- * (Re)creates the mesh + solver for an object at a resolution and puts it in its starting pose.
- * With `carry`, the same object changes resolution and keeps going from its current shape,
- * motion, creases and fixed points instead of starting over (paused stays paused).
+ * (Re)creates the mesh + solver for an object at the simulation resolution and puts it in its
+ * starting pose.
  */
-function buildObject(objKey, resKey, { carry = false } = {}) {
+function buildObject(objKey, resKey = SIM_RES) {
+  unrefine({ discard: true });
   const obj = OBJECTS[objKey];
   const oldGeometry = bagData ? bagData.geometry : bagMesh.geometry;
-  const oldSolver = solver;
   endBagDrag();
   pinTween = null;
 
-  if (!carry && (objKey !== currentObj || pinModeId === 'custom')) pinModeId = obj.pinModes[0].id;
+  if (objKey !== currentObj || pinModeId === 'custom') pinModeId = obj.pinModes[0].id;
   bagData = obj.build(obj.resolutions[resKey]);
   solver = new XPBDBagSolver(bagData, { ...SOLVER_FIXED, ...readUiParams() });
   solver.setQuality(quality);
@@ -244,29 +247,91 @@ function buildObject(objKey, resKey, { carry = false } = {}) {
   stlResult = '';
 
   history = new SimHistory(solver);
-  if (carry) {
-    if (oldSolver.isWarmingUp()) oldSolver.cancelReferencePose(); // keep the shape formed so far
-    const onPinned = transferState(oldSolver, solver);
-    if (pinModeId === 'custom') customPins = onPinned;
-    solver.setPinnedSet(pinModeId === 'custom' ? customPins : pinSetFor(currentPinMode()));
-    solver.matchGrips(oldSolver);
-    const t = simTime;
-    resetHistory();
-    simTime = t;
-    history.record(simTime);
-    refreshTimeline();
-    syncGeometry();
-  } else {
-    startObject();
-  }
+  startObject();
 
   for (const btn of document.querySelectorAll('#objSeg button')) btn.classList.toggle('active', btn.dataset.obj === objKey);
-  for (const btn of document.querySelectorAll('#resSeg button')) btn.classList.toggle('active', btn.dataset.res === resKey);
+  for (const btn of document.querySelectorAll('#resSeg button')) btn.classList.toggle('active', btn.dataset.res === detailRes);
   if (objChanged || !document.querySelector('#pinSeg button')) {
     renderPinSeg();
     updateResCounts();
   }
-  if (!carry) setPaused(false); // a new mesh always starts simulating
+  setPaused(false); // a new mesh always starts simulating
+  refreshStatus();
+}
+
+// ---- Detail while paused ----
+// The physics always runs on the light mesh (SIM_RES). When paused, the frame on screen is
+// carried over to a finer mesh (detailRes) for looking, exporting or editing; on resume the
+// light simulation continues exactly where it was (or from the edits made while paused).
+function refineSoon(delay = 30) {
+  clearTimeout(refineTimer);
+  refineTimer = setTimeout(() => {
+    refineTimer = null;
+    if (!paused || refined || detailRes === currentRes || !solver) return;
+    statsBar.textContent = 'Afinando la malla…';
+    refineTimer = setTimeout(() => {
+      refineTimer = null;
+      if (paused && !refined) refine();
+    }, 20); // let the hint paint
+  }, delay);
+}
+
+function showMesh(data, s, resKey) {
+  bagData = data;
+  solver = s;
+  currentRes = resKey;
+  collider?.attach(s);
+  posAttr = data.geometry.attributes.position;
+  bagMesh.geometry = data.geometry;
+  wireMesh.geometry = data.geometry;
+  stlResult = '';
+}
+
+function refine() {
+  const obj = OBJECTS[currentObj];
+  if (!obj.resolutions[detailRes]) return;
+  const low = { data: bagData, solver, res: currentRes, customPins };
+  const data = obj.build(obj.resolutions[detailRes]);
+  const hi = new XPBDBagSolver(data, { ...SOLVER_FIXED, ...readUiParams() });
+  hi.setQuality(quality);
+  const onPinned = transferState(low.solver, hi);
+  showMesh(data, hi, detailRes);
+  if (low.solver.isWarmingUp()) hi.setPinnedSet(new Set([...hi.leftTipIndices, ...hi.rightTipIndices]));
+  else if (pinModeId === 'custom') hi.setPinnedSet((customPins = onPinned));
+  else hi.setPinnedSet(pinSetFor(currentPinMode()));
+  hi.matchGrips(low.solver);
+  refined = { low, pos: hi.pos.slice(), vel: hi.vel.slice(), pinned: hi.pinned.slice() };
+  syncGeometry();
+  refreshStatus();
+}
+
+/** Back to the light simulation mesh. Unless `discard`, edits made while paused carry back. */
+function unrefine({ discard = false } = {}) {
+  clearTimeout(refineTimer);
+  refineTimer = null;
+  if (!refined) return;
+  endBagDrag();
+  pinTween = null;
+  const hi = solver, hiData = bagData, r = refined;
+  const differs = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return true; return false; };
+  const edited = !discard && (differs(hi.pos, r.pos) || differs(hi.vel, r.vel) || differs(hi.pinned, r.pinned));
+  refined = null;
+  showMesh(r.low.data, r.low.solver, r.low.res);
+  // Settings changed while paused went to the detailed mesh only
+  solver.setQuality(quality);
+  for (const [k, v] of Object.entries(readUiParams())) solver.setParam(k, v);
+  if (edited) {
+    if (solver.isWarmingUp()) solver.cancelReferencePose();
+    const onPinned = transferState(hi, solver);
+    if (pinModeId === 'custom') solver.setPinnedSet((customPins = onPinned));
+    else solver.setPinnedSet(pinSetFor(currentPinMode()));
+    solver.matchGrips(hi);
+    stepInProgress = null;
+  } else {
+    customPins = r.low.customPins;
+  }
+  hiData.geometry.dispose();
+  syncGeometry();
   refreshStatus();
 }
 
@@ -482,6 +547,7 @@ btnWrinkleMode.addEventListener('click', () => {
 });
 
 document.getElementById('btnRefPose').addEventListener('click', () => {
+  unrefine({ discard: true });
   endBagDrag();
   startObject();
   setPaused(false);
@@ -494,6 +560,7 @@ document.getElementById('btnShake').addEventListener('click', () => {
   solver.triggerAirGust();
 });
 document.getElementById('btnFlat').addEventListener('click', () => {
+  unrefine({ discard: true });
   endBagDrag();
   placeObject(); // flat, no creases
   // A reset starts a new timeline (otherwise it would be labelled with the old run's time)
@@ -502,6 +569,7 @@ document.getElementById('btnFlat').addEventListener('click', () => {
   refreshTimeline();
   syncGeometry();
   refreshStatus();
+  if (paused) refineSoon();
 });
 
 const btnPause = document.getElementById('btnPause');
@@ -562,6 +630,7 @@ function refreshTimeline() {
 sliderTime.addEventListener('input', () => {
   if (!history || history.count === 0 || solver.isWarmingUp()) return;
   if (!paused) setPaused(true);
+  unrefine({ discard: true }); // scrub on the light mesh; the frame is refined once you stop
   endBagDrag();
   viewIndex = parseInt(sliderTime.value, 10);
   stepInProgress = null;
@@ -569,11 +638,14 @@ sliderTime.addEventListener('input', () => {
   showPinModeFromSolver(); // the selector follows the frame being viewed
   syncGeometry();
   refreshTimeline();
+  refineSoon(450);
 });
 
 function setPaused(nextPaused) {
   if (paused === nextPaused) return;
   paused = nextPaused;
+  if (!paused) unrefine();
+  else refineSoon();
   if (!paused && viewIndex !== null) {
     // Resume from the frame being viewed: everything after it is discarded (new branch)
     history.truncateAfter(viewIndex);
@@ -1031,23 +1103,20 @@ function updateResCounts() {
 }
 document.getElementById('resSeg').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-res]');
-  if (!btn || btn.dataset.res === currentRes) return;
-  if (!solver) return;
-  // Keep the current simulation (even a starting pose still forming: it stops where it is) (from the frame on screen, if scrubbing the timeline)
-  if (viewIndex !== null) {
-    history.restore(viewIndex);
-    simTime = history.timeAt(viewIndex);
-    viewIndex = null;
+  if (!btn || btn.dataset.res === detailRes || !solver) return;
+  detailRes = btn.dataset.res;
+  for (const b of document.querySelectorAll('#resSeg button')) b.classList.toggle('active', b.dataset.res === detailRes);
+  if (paused) {
+    unrefine(); // keeps any edits made on the old detailed mesh
+    refineSoon(0);
   }
-  statsBar.textContent = 'Pasando la simulación a la nueva malla…';
-  setTimeout(() => buildObject(currentObj, btn.dataset.res, { carry: true }), 20); // let the hint paint
 });
 document.getElementById('objSeg').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-obj]');
   if (!btn || btn.dataset.obj === currentObj) return;
   // Each object suggests its own internal pressure (only the bag and the pillow have an inside)
   setControlValue('sliderPressure', OBJECTS[btn.dataset.obj].pressure);
-  buildObject(btn.dataset.obj, currentRes);
+  buildObject(btn.dataset.obj);
 });
 
 setupPanel();
@@ -1057,7 +1126,7 @@ const appearance = setupAppearance({
 });
 setupMaterials(appearance);
 collider = setupCollider({ scene, floorY: SOLVER_FIXED.floorY, getSolver: () => solver });
-buildObject('bag', 'low');
+buildObject('bag');
 
 // ---- First-time guide ----
 const guide = document.getElementById('guide');
@@ -1161,7 +1230,7 @@ function collectSettings() {
     app: 'simulador-laminas',
     version: 1,
     object: currentObj,
-    res: currentRes,
+    res: detailRes,
     pinMode: pinModeId,
     customPins: pinModeId === 'custom' ? [...customPins] : undefined,
     quality,
@@ -1199,8 +1268,8 @@ function applySettings(s) {
   if (['fast', 'normal', 'high'].includes(s.quality)) document.querySelector(`#qualitySeg [data-quality="${s.quality}"]`).click();
 
   const objKey = OBJECTS[s.object] ? s.object : currentObj;
-  const resKey = ['low', 'mid', 'high'].includes(s.res) ? s.res : currentRes;
-  buildObject(objKey, resKey);
+  if (['low', 'mid', 'high'].includes(s.res)) detailRes = s.res;
+  buildObject(objKey);
   if (s.pinMode === 'custom' && Array.isArray(s.customPins)) {
     pinModeId = 'custom';
     customPins = new Set(s.customPins.filter((i) => Number.isInteger(i) && i >= 0 && i < solver.numVerts));
@@ -1238,6 +1307,8 @@ function applyShape(st) {
 }
 
 document.getElementById('btnSaveScene').addEventListener('click', () => {
+  const wasRefined = !!refined;
+  unrefine(); // the saved shape is the light simulation's (with any edits made while paused)
   const data = collectSettings();
   if (document.getElementById('chkSaveShape').checked) {
     data.shape = {
@@ -1249,6 +1320,7 @@ document.getElementById('btnSaveScene').addEventListener('click', () => {
     };
   }
   downloadBlob(JSON.stringify(data), `escena-${baseName()}-${stamp()}.json`, 'application/json');
+  if (wasRefined) refineSoon(0);
 });
 document.getElementById('btnLoadScene').addEventListener('click', () => document.getElementById('fileScene').click());
 document.getElementById('fileScene').addEventListener('change', async (e) => {

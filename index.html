@@ -343,7 +343,7 @@
           <button class="action-btn" id="btnRefPose" title="Vuelve a colgar la bolsa y genera de nuevo la pose de referencia con pliegues">Re-simular pose</button>
         </div>
         <div class="ctl" style="border-top:none; margin-top:6px"
-             data-info="Guarda los últimos segundos de la simulación. <b>Arrástrala</b> para pausar y volver atrás; al <b>reanudar</b> se continúa desde ese instante y se descarta lo que venía después. Baja resolución guarda ~50 s; alta, ~14 s.">
+             data-info="Guarda los últimos segundos de la simulación. <b>Arrástrala</b> para pausar y volver atrás; al <b>reanudar</b> se continúa desde ese instante y se descarta lo que venía después. Guarda unos 50 s (la simulación corre en la malla Baja).">
           <div class="ctl-head">
             <label for="sliderTime">Línea de tiempo</label>
             <span class="ctl-val" id="valTime">—</span>
@@ -370,12 +370,12 @@
               <button type="button" data-obj="pillow">Cojín</button>
             </div>
           </div>
-          <div class="ctl" data-info="Número de vértices de la malla. <b>Más vértices</b> = arrugas más finas y un STL más detallado, pero la simulación va más lenta. Cambiarla <b>no reinicia</b>: la simulación sigue desde la forma actual (con sus pliegues y puntos fijos) en la nueva malla. Truco: simula rápido en <b>Baja</b>, pausa cuando te guste la forma y pasa a <b>Alta</b> para el detalle final o el STL.">
-            <div class="ctl-head"><span class="ctl-name">Resolución de malla</span></div>
+          <div class="ctl" data-info="La simulación corre siempre con la malla <b>Baja</b> (rápida). Al <b>pausar</b>, el fotograma se pasa a la malla elegida aquí para verlo con más detalle, exportarlo (STL, GLB, PNG…) o retocarlo. Al <b>reanudar</b> vuelve a la malla Baja y sigue exactamente donde estaba (con los cambios que hayas hecho en pausa). Más vértices = superficie más suave y STL más detallado; tarda un segundo en afinar.">
+            <div class="ctl-head"><span class="ctl-name">Resolución en pausa</span></div>
             <div class="seg" id="resSeg">
-              <button type="button" data-res="low" class="active">Baja<small>2,1k vért.</small></button>
+              <button type="button" data-res="low">Baja<small>2,1k vért.</small></button>
               <button type="button" data-res="mid">Media<small>4,6k vért.</small></button>
-              <button type="button" data-res="high">Alta<small>8,5k vért.</small></button>
+              <button type="button" data-res="high" class="active">Alta<small>8,5k vért.</small></button>
             </div>
           </div>
           <div class="section-title">Puntos fijos</div>
