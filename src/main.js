@@ -12,6 +12,7 @@ import { setupAppearance } from './appearance.js';
 import { setupMaterials } from './materials.js';
 import { setupCollider } from './collider.js';
 import { exportGLB, exportOBJ, createRecorder, downloadBlob } from './exporters.js';
+import { transferState } from './remesh.js';
 
 /**
  * Generates a procedural fine HDPE extrusion-ripple bump texture
@@ -216,13 +217,19 @@ function syncGeometry() {
   bagData.geometry.boundingSphere = null; // recomputed lazily for raycasting/culling
 }
 
-/** (Re)creates the mesh + solver for an object at a resolution and puts it in its starting pose. */
-function buildObject(objKey, resKey) {
+/**
+ * (Re)creates the mesh + solver for an object at a resolution and puts it in its starting pose.
+ * With `carry`, the same object changes resolution and keeps going from its current shape,
+ * motion, creases and fixed points instead of starting over (paused stays paused).
+ */
+function buildObject(objKey, resKey, { carry = false } = {}) {
   const obj = OBJECTS[objKey];
   const oldGeometry = bagData ? bagData.geometry : bagMesh.geometry;
+  const oldSolver = solver;
   endBagDrag();
+  pinTween = null;
 
-  if (objKey !== currentObj || pinModeId === 'custom') pinModeId = obj.pinModes[0].id;
+  if (!carry && (objKey !== currentObj || pinModeId === 'custom')) pinModeId = obj.pinModes[0].id;
   bagData = obj.build(obj.resolutions[resKey]);
   solver = new XPBDBagSolver(bagData, { ...SOLVER_FIXED, ...readUiParams() });
   solver.setQuality(quality);
@@ -237,7 +244,20 @@ function buildObject(objKey, resKey) {
   stlResult = '';
 
   history = new SimHistory(solver);
-  startObject();
+  if (carry) {
+    const onPinned = transferState(oldSolver, solver);
+    if (pinModeId === 'custom') customPins = onPinned;
+    solver.setPinnedSet(pinModeId === 'custom' ? customPins : pinSetFor(currentPinMode()));
+    solver.matchGrips(oldSolver);
+    const t = simTime;
+    resetHistory();
+    simTime = t;
+    history.record(simTime);
+    refreshTimeline();
+    syncGeometry();
+  } else {
+    startObject();
+  }
 
   for (const btn of document.querySelectorAll('#objSeg button')) btn.classList.toggle('active', btn.dataset.obj === objKey);
   for (const btn of document.querySelectorAll('#resSeg button')) btn.classList.toggle('active', btn.dataset.res === resKey);
@@ -245,7 +265,7 @@ function buildObject(objKey, resKey) {
     renderPinSeg();
     updateResCounts();
   }
-  setPaused(false); // a new mesh always starts simulating
+  if (!carry) setPaused(false); // a new mesh always starts simulating
   refreshStatus();
 }
 
@@ -1011,7 +1031,18 @@ function updateResCounts() {
 document.getElementById('resSeg').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-res]');
   if (!btn || btn.dataset.res === currentRes) return;
-  buildObject(currentObj, btn.dataset.res);
+  if (!solver || solver.isWarmingUp()) {
+    buildObject(currentObj, btn.dataset.res); // still forming its starting pose: start it again
+    return;
+  }
+  // Keep the current simulation (from the frame on screen, if scrubbing the timeline)
+  if (viewIndex !== null) {
+    history.restore(viewIndex);
+    simTime = history.timeAt(viewIndex);
+    viewIndex = null;
+  }
+  statsBar.textContent = 'Pasando la simulación a la nueva malla…';
+  setTimeout(() => buildObject(currentObj, btn.dataset.res, { carry: true }), 20); // let the hint paint
 });
 document.getElementById('objSeg').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-obj]');

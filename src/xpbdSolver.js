@@ -388,8 +388,61 @@ export class XPBDBagSolver {
 
   clearPins() {
     this._pinVersion++;
+    this._pinAnim = null;
     this.pinned.fill(0);
     this.invMass.set(this.baseInvMass);
+  }
+
+  /**
+   * Grip coordinates of a handle's held vertices before turning and placing: the top seal along
+   * x on top of the bar (y = 0), the straps wrapped down its sides.
+   */
+  _gripLocal(indices) {
+    const r = XPBDBagSolver.HANDLE_ROD_R, arc = this.handleArc;
+    let cx = 0;
+    for (const idx of indices) cx += this.restPos[3 * idx] / indices.length;
+    const L = new Float64Array(3 * indices.length);
+    indices.forEach((idx, n) => {
+      const th = arc[idx] / r;
+      L[3 * n] = (this.restPos[3 * idx] - cx) * 0.85; // the hand bunches the seal a little
+      L[3 * n + 1] = r * Math.cos(th) - r;
+      L[3 * n + 2] = r * Math.sin(th);
+    });
+    return L;
+  }
+
+  /**
+   * After moving a simulation to another mesh of the bag: puts this mesh's held handle film in
+   * exactly the grip `from`'s handles are in (position and turn fitted from its held vertices),
+   * instead of an interpolation of the other mesh's few rows around the bar.
+   */
+  matchGrips(from) {
+    if (!this.handleArc || !from.handleArc) return;
+    const pairs = [[from.leftTipIndices, this.leftTipIndices], [from.rightTipIndices, this.rightTipIndices]];
+    for (const [a, b] of pairs) {
+      if (!a.length || !b.length || a.some((i) => !from.pinned[i])) continue;
+      const La = from._gripLocal(a);
+      const cl = [0, 0, 0], cw = [0, 0, 0];
+      a.forEach((i, n) => {
+        for (let k = 0; k < 3; k++) { cl[k] += La[3 * n + k] / a.length; cw[k] += from.pos[3 * i + k] / a.length; }
+      });
+      let num = 0, den = 0; // best turn about the vertical (2-D Procrustes)
+      a.forEach((i, n) => {
+        const lx = La[3 * n] - cl[0], lz = La[3 * n + 2] - cl[2];
+        const wx = from.pos[3 * i] - cw[0], wz = from.pos[3 * i + 2] - cw[2];
+        num += lx * wz - lz * wx;
+        den += lx * wx + lz * wz;
+      });
+      const th = Math.atan2(num, den), c = Math.cos(th), sn = Math.sin(th);
+      const Lb = this._gripLocal(b);
+      b.forEach((i, n) => {
+        if (!this.pinned[i]) return;
+        const lx = Lb[3 * n] - cl[0], ly = Lb[3 * n + 1] - cl[1], lz = Lb[3 * n + 2] - cl[2];
+        const p = [cw[0] + lx * c - lz * sn, cw[1] + ly, cw[2] + lx * sn + lz * c];
+        for (let k = 0; k < 3; k++) this.pos[3 * i + k] = this.prevPos[3 * i + k] = this.pinTarget[3 * i + k] = p[k];
+        this.vel[3 * i] = this.vel[3 * i + 1] = this.vel[3 * i + 2] = 0;
+      });
+    }
   }
 
   /**
@@ -401,30 +454,32 @@ export class XPBDBagSolver {
    */
   pinHandles(leftOffset, rightOffset, yaw = 0, twist = XPBDBagSolver.HANDLE_TWIST) {
     const r = XPBDBagSolver.HANDLE_ROD_R, arc = this.handleArc;
+    // The hand closes over about 0.7 s: jumping straight to the grip would pull the film
+    // through itself before collisions can act.
+    const anim = { idx: [], from: [], to: [], step: 0, total: 40 };
     const wrapGroup = (indices, target, turn) => {
       if (indices.length === 0) return;
       const cy = Math.cos(turn), sy = Math.sin(turn);
-      let cx = 0;
-      for (const idx of indices) cx += this.restPos[3 * idx] / indices.length;
-      for (const idx of indices) {
-        const th = arc[idx] / r;
-        const lx = (this.restPos[3 * idx] - cx) * 0.85; // the hand bunches the seal a little
-        const ly = r * Math.cos(th) - r;
-        const lz = r * Math.sin(th);
+      const L = this._gripLocal(indices);
+      for (let n = 0; n < indices.length; n++) {
+        const idx = indices[n];
+        const lx = L[3 * n], ly = L[3 * n + 1], lz = L[3 * n + 2];
         this.pinned[idx] = 1;
         this.invMass[idx] = 0.0;
-        this.pinTarget[3 * idx] = target.x + lx * cy - lz * sy;
-        this.pinTarget[3 * idx + 1] = target.y + ly;
-        this.pinTarget[3 * idx + 2] = target.z + lx * sy + lz * cy;
+        anim.idx.push(idx);
+        anim.from.push(this.pos[3 * idx], this.pos[3 * idx + 1], this.pos[3 * idx + 2]);
+        anim.to.push(target.x + lx * cy - lz * sy, target.y + ly, target.z + lx * sy + lz * cy);
         for (let k = 0; k < 3; k++) {
-          this.pos[3 * idx + k] = this.pinTarget[3 * idx + k];
-          this.prevPos[3 * idx + k] = this.pinTarget[3 * idx + k];
+          this.pinTarget[3 * idx + k] = this.pos[3 * idx + k];
+          this.prevPos[3 * idx + k] = this.pos[3 * idx + k];
         }
+        this.vel[3 * idx] = this.vel[3 * idx + 1] = this.vel[3 * idx + 2] = 0;
       }
     };
     if (arc) {
       wrapGroup(this.leftTipIndices, leftOffset, yaw + twist);
       wrapGroup(this.rightTipIndices, rightOffset, yaw - twist);
+      this._pinAnim = anim;
       this._pinVersion++;
       return;
     }
@@ -632,6 +687,18 @@ export class XPBDBagSolver {
    * spread over several screen refreshes and the page stays responsive.
    */
   beginStep(dt) {
+    // Handles still closing into the hand's grip (see pinHandles)
+    const A = this._pinAnim;
+    if (A && !this.dragHandleGroup) {
+      A.step++;
+      const t0 = Math.min(1, A.step / A.total), t = t0 * t0 * (3 - 2 * t0);
+      for (let k = 0; k < A.idx.length; k++) {
+        const i = A.idx[k];
+        if (!this.pinned[i]) continue;
+        for (let c = 0; c < 3; c++) this.pinTarget[3 * i + c] = A.from[3 * k + c] + (A.to[3 * k + c] - A.from[3 * k + c]) * t;
+      }
+      if (t0 >= 1) this._pinAnim = null;
+    }
     const substeps = this.params.substeps;
     const sdt = dt / substeps;
     const N = this.numVerts;
@@ -876,7 +943,8 @@ export class XPBDBagSolver {
 
     // 4c. Film against film: vertices may not pass through triangles (every few substeps)
     const ptEvery = this.ptEvery ?? 3;
-    if (this.params.selfCollision && (step % ptEvery === ptEvery - 1 || step === substeps - 1)) this._solvePointTriangle();
+    // (edge midpoints only once per frame, on the last substep: they double the cost)
+    if (this.params.selfCollision && (step % ptEvery === ptEvery - 1 || step === substeps - 1)) this._solvePointTriangle(step === substeps - 1);
 
     // 5. Self-Collision (run once per frame on last substep to prevent CPU spikes/stuttering)
     if (this.params.selfCollision && step === substeps - 1) {
@@ -1425,7 +1493,7 @@ export class XPBDBagSolver {
    * pushed apart (weighted by mass and barycentric coordinates). Prevents the film from passing
    * through itself between vertices, which the vertex-vertex check alone cannot catch.
    */
-  _solvePointTriangle() {
+  _solvePointTriangle(withEdges = true) {
     const h = 0.005; // minimum film-film distance (m)
     const skipPinned = this.skipPinnedSelf ?? true;
     const restExcl2 = (this.selfRestExcl ?? 0) ** 2;
@@ -1476,31 +1544,60 @@ export class XPBDBagSolver {
         entries[--count[hashCell(x, y, z)]] = t;
       }
     }
-    // 2. Each vertex against the triangles in its cell
-    for (let i = 0; i < N; i++) {
-      const wi = this.invMass[i];
-      const ix = 3 * i;
-      const px = p[ix], py = p[ix + 1], pz = p[ix + 2];
+    // 2. Query points against the triangles in their cell: every vertex and, unless turned off,
+    //    every edge midpoint. Edge midpoints catch two edges passing through each other with all
+    //    their vertices outside the other piece (crumpled coarse film does this a lot).
+    if (!this._triEdges) {
+      const seen = new Set(), list = [];
+      for (let t = 0; t < T; t++) {
+        for (let k = 0; k < 3; k++) {
+          const u = I[3 * t + k], v = I[3 * t + (k + 1) % 3];
+          const key = u < v ? u * N + v : v * N + u;
+          if (!seen.has(key)) { seen.add(key); list.push(u, v); }
+        }
+      }
+      this._triEdges = Int32Array.from(list);
+    }
+    const E = this.edgeMidpoints === false || !withEdges ? 0 : this._triEdges.length / 2;
+    const TE = this._triEdges;
+    for (let n = 0; n < N + E; n++) {
+      // Query point = vertex i, or midpoint of edge (i, j) with weight 1/2 on each end
+      let i, j = -1;
+      if (n < N) i = n;
+      else { i = TE[2 * (n - N)]; j = TE[2 * (n - N) + 1]; }
+      const ix = 3 * i, jx = 3 * j;
+      const wi = this.invMass[i], wj = j >= 0 ? this.invMass[j] : 0;
+      const half = j >= 0 ? 0.5 : 1;
+      let px, py, pz, qx, qy, qz;
+      if (j < 0) {
+        px = p[ix]; py = p[ix + 1]; pz = p[ix + 2];
+        qx = q[ix]; qy = q[ix + 1]; qz = q[ix + 2];
+      } else {
+        px = 0.5 * (p[ix] + p[jx]); py = 0.5 * (p[ix + 1] + p[jx + 1]); pz = 0.5 * (p[ix + 2] + p[jx + 2]);
+        qx = 0.5 * (q[ix] + q[jx]); qy = 0.5 * (q[ix + 1] + q[jx + 1]); qz = 0.5 * (q[ix + 2] + q[jx + 2]);
+      }
       const hc = hashCell(Math.floor(px * inv), Math.floor(py * inv), Math.floor(pz * inv));
       const e0 = count[hc], e1 = count[hc + 1];
       if (e0 === e1) continue;
-      // Neighbours (2-ring) never collide with the vertex: they are the same piece of film
-      for (let e = this.exclStart[i]; e < this.exclStart[i + 1]; e++) mark[this.exclIdx[e]] = i;
+      if (j >= 0 && (wi === 0 || wj === 0 || near[i] || near[j]) && skipPinned) continue;
+      // Neighbours (2-ring) never collide with the point: they are the same piece of film
+      for (let e = this.exclStart[i]; e < this.exclStart[i + 1]; e++) mark[this.exclIdx[e]] = n;
+      if (j >= 0) for (let e = this.exclStart[j]; e < this.exclStart[j + 1]; e++) mark[this.exclIdx[e]] = n;
       for (let e = e0; e < e1; e++) {
         const t = entries[e];
         const o = 6 * t;
         if (px < box[o] || px > box[o + 3] || py < box[o + 1] || py > box[o + 4] || pz < box[o + 2] || pz > box[o + 5]) continue;
         const ia = I[3 * t], ib = I[3 * t + 1], ic = I[3 * t + 2];
-        if (mark[ia] === i || mark[ib] === i || mark[ic] === i) continue;
+        if (mark[ia] === n || mark[ib] === n || mark[ic] === n) continue;
         const wa = this.invMass[ia], wb = this.invMass[ib], wc = this.invMass[ic];
-        if (wi + wa + wb + wc === 0) continue;
+        if (wi + wj + wa + wb + wc === 0) continue;
         if (skipPinned && (wi === 0 || wa === 0 || wb === 0 || wc === 0 || near[i] || near[ia] || near[ib] || near[ic])) continue;
         if (restExcl2 > 0) {
           const R = this.restPos;
           let close = false;
           for (const vv of [ia, ib, ic]) {
-            const qx = R[3 * vv] - R[ix], qy = R[3 * vv + 1] - R[ix + 1], qz = R[3 * vv + 2] - R[ix + 2];
-            if (qx * qx + qy * qy + qz * qz < restExcl2) close = true;
+            const rx2 = R[3 * vv] - R[ix], ry2 = R[3 * vv + 1] - R[ix + 1], rz2 = R[3 * vv + 2] - R[ix + 2];
+            if (rx2 * rx2 + ry2 * ry2 + rz2 * rz2 < restExcl2) close = true;
           }
           if (close) continue;
         }
@@ -1523,21 +1620,26 @@ export class XPBDBagSolver {
         if (den < 1e-16) continue;
         const v = (d11 * d20 - d01 * d21) / den, w = (d00 * d21 - d01 * d20) / den, u = 1 - v - w;
         if (u < 0 || v < 0 || w < 0) continue;
-        // Which side was the vertex on at the start of the substep?
+        // Which side was the point on at the start of the substep?
         const f1x = q[b] - q[a], f1y = q[b + 1] - q[a + 1], f1z = q[b + 2] - q[a + 2];
         const f2x = q[c] - q[a], f2y = q[c + 1] - q[a + 1], f2z = q[c + 2] - q[a + 2];
         const mx = f1y * f2z - f1z * f2y, my = f1z * f2x - f1x * f2z, mz = f1x * f2y - f1y * f2x;
-        const side0 = (q[ix] - q[a]) * mx + (q[ix + 1] - q[a + 1]) * my + (q[ix + 2] - q[a + 2]) * mz;
+        const side0 = (qx - q[a]) * mx + (qy - q[a + 1]) * my + (qz - q[a + 2]) * mz;
         const sgn = side0 >= 0 ? 1 : -1;
         const C = d * sgn - h; // < 0: too close, or crossed during this substep
         if (C >= 0 || C < -2 * h) continue; // fine, or deep behind (an old crossing: leave it)
-        const W = wi + wa * u * u + wb * v * v + wc * w * w;
+        const W = (wi + wj) * half * half + wa * u * u + wb * v * v + wc * w * w;
         // Never move anything more than h in one correction (large jumps add energy)
         let lam = C / W;
-        const maxW = Math.max(wi, wa * u, wb * v, wc * w);
+        const maxW = Math.max(wi * half, wj * half, wa * u, wb * v, wc * w);
         if (-lam * maxW > h) lam = -h / maxW;
         const sx = sgn * nx * lam, sy = sgn * ny * lam, sz = sgn * nz * lam;
-        p[ix] -= wi * sx; p[ix + 1] -= wi * sy; p[ix + 2] -= wi * sz;
+        const ki = wi * half;
+        p[ix] -= ki * sx; p[ix + 1] -= ki * sy; p[ix + 2] -= ki * sz;
+        if (j >= 0) {
+          const kj = wj * half;
+          p[jx] -= kj * sx; p[jx + 1] -= kj * sy; p[jx + 2] -= kj * sz;
+        }
         p[a] += wa * u * sx; p[a + 1] += wa * u * sy; p[a + 2] += wa * u * sz;
         p[b] += wb * v * sx; p[b + 1] += wb * v * sy; p[b + 2] += wb * v * sz;
         p[c] += wc * w * sx; p[c + 1] += wc * w * sy; p[c + 2] += wc * w * sz;

@@ -197,6 +197,24 @@ export function createSupermarketBagGeometry(options = {}) {
       const y = vNorm * H;
       const { x, z, gusset } = getPerimeterXZ(iu, vNorm, vNorm);
 
+      // The bottom seam and the handles' top seal weld the gusset too: its edge there would
+      // otherwise lie exactly on the front/back weld line as a loose, coincident layer that
+      // ends up passing through it. Join each gusset edge vertex to the nearest front vertex.
+      if ((iv === 0 || iv === nv) && gusset) {
+        let best = -1, bd = Infinity;
+        for (let f = 0; f <= nx; f++) {
+          const id = gridIdx[iv][f];
+          if (id < 0) continue;
+          const dx = positions[3 * id] - x, dz = positions[3 * id + 2] - z;
+          const dd = dx * dx + dz * dz;
+          if (dd < bd) { bd = dd; best = id; }
+        }
+        if (best >= 0 && Math.sqrt(bd) < W / nx) {
+          gridIdx[iv][iu] = best;
+          continue;
+        }
+      }
+
       // Held part of each handle: the top seal (all layers) and, on the front and back straps
       // only, the rows within gripArc of it. The gusset below the seal stays free.
       const below = ((nv - iv) / nv) * H;

@@ -69,6 +69,7 @@ export class SimHistory {
     s.bendRestAngle.set(buf.subarray(this.off.bend, this.off.bend + s.numBending));
     s.extForces.fill(0);
     s._pinVersion = (s._pinVersion ?? 0) + 1; // fixed points change below
+    s._pinAnim = null; // a handle grip still closing would move them again
     const N = s.numVerts;
     for (let f = 0; f < this.flagFloats; f++) {
       const bits = buf[this.off.pin + f] | 0;
