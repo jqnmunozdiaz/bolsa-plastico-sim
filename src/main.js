@@ -245,6 +245,7 @@ function buildObject(objKey, resKey, { carry = false } = {}) {
 
   history = new SimHistory(solver);
   if (carry) {
+    if (oldSolver.isWarmingUp()) oldSolver.cancelReferencePose(); // keep the shape formed so far
     const onPinned = transferState(oldSolver, solver);
     if (pinModeId === 'custom') customPins = onPinned;
     solver.setPinnedSet(pinModeId === 'custom' ? customPins : pinSetFor(currentPinMode()));
@@ -1031,11 +1032,8 @@ function updateResCounts() {
 document.getElementById('resSeg').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-res]');
   if (!btn || btn.dataset.res === currentRes) return;
-  if (!solver || solver.isWarmingUp()) {
-    buildObject(currentObj, btn.dataset.res); // still forming its starting pose: start it again
-    return;
-  }
-  // Keep the current simulation (from the frame on screen, if scrubbing the timeline)
+  if (!solver) return;
+  // Keep the current simulation (even a starting pose still forming: it stops where it is) (from the frame on screen, if scrubbing the timeline)
   if (viewIndex !== null) {
     history.restore(viewIndex);
     simTime = history.timeAt(viewIndex);
