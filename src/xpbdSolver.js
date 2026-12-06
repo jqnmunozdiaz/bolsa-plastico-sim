@@ -64,7 +64,10 @@ export class XPBDBagSolver {
     // push each other forever and make that area flicker
     this.selfRestExcl = 0; // optional extra exclusion by rest distance (off: it also hid front/back faces)
     this.skipPinnedSelf = true;
-    this.nearPinRings = 4; // self-collision is off within this many mesh rings of a fixed vertex
+    this.nearPinRings = 4; // self-collision is softer within this many mesh rings of a fixed vertex
+    // Gap kept there (m): the grip packs film layers closer than the normal gap, so the normal one
+    // would push them apart forever and make the handles flicker. A small gap still stops crossings.
+    this.nearPinGap = 0.001;
     // Smaller hinges see smaller angles for the same curvature -> lower the plastic yield angle
     this.yieldAngle = 0.26 * edgeRatio;
     // Allow more candidates per hash cell when the mesh is denser
@@ -1499,6 +1502,7 @@ export class XPBDBagSolver {
     const restExcl2 = (this.selfRestExcl ?? 0) ** 2;
     this._updateNearPin();
     const near = this.nearPin;
+    const nearGap = this.nearPinGap ?? -1;
     const p = this.pos, q = this.prevPos, I = this.indices, T = this.numTris, N = this.numVerts;
     const cell = Math.max(0.012, (this.ptCell ?? 2) * this.meanEdge);
     const inv = 1 / cell;
@@ -1579,7 +1583,8 @@ export class XPBDBagSolver {
       const hc = hashCell(Math.floor(px * inv), Math.floor(py * inv), Math.floor(pz * inv));
       const e0 = count[hc], e1 = count[hc + 1];
       if (e0 === e1) continue;
-      if (j >= 0 && (wi === 0 || wj === 0 || near[i] || near[j]) && skipPinned) continue;
+      if (j >= 0 && (wi === 0 || wj === 0) && skipPinned) continue;
+      const nearQ = near[i] || (j >= 0 && near[j]);
       // Neighbours (2-ring) never collide with the point: they are the same piece of film
       for (let e = this.exclStart[i]; e < this.exclStart[i + 1]; e++) mark[this.exclIdx[e]] = n;
       if (j >= 0) for (let e = this.exclStart[j]; e < this.exclStart[j + 1]; e++) mark[this.exclIdx[e]] = n;
@@ -1591,7 +1596,10 @@ export class XPBDBagSolver {
         if (mark[ia] === n || mark[ib] === n || mark[ic] === n) continue;
         const wa = this.invMass[ia], wb = this.invMass[ib], wc = this.invMass[ic];
         if (wi + wj + wa + wb + wc === 0) continue;
-        if (skipPinned && (wi === 0 || wa === 0 || wb === 0 || wc === 0 || near[i] || near[ia] || near[ib] || near[ic])) continue;
+        if (skipPinned && (wi === 0 || wa === 0 || wb === 0 || wc === 0)) continue;
+        // Near the grip: keep only a small gap (none at all if nearPinGap is null)
+        const hh = nearQ || near[ia] || near[ib] || near[ic] ? nearGap : h;
+        if (hh < 0) continue;
         if (restExcl2 > 0) {
           const R = this.restPos;
           let close = false;
@@ -1611,7 +1619,7 @@ export class XPBDBagSolver {
         nx /= nl; ny /= nl; nz /= nl;
         const rx = px - p[a], ry = py - p[a + 1], rz = pz - p[a + 2];
         const d = rx * nx + ry * ny + rz * nz;
-        if (d > h || d < -2 * h) continue; // too far from the plane to matter
+        if (d > hh || d < -2 * hh) continue; // too far from the plane to matter
         // Barycentric coordinates of the projection (must fall inside the triangle)
         const d00 = e1x * e1x + e1y * e1y + e1z * e1z, d01 = e1x * e2x + e1y * e2y + e1z * e2z;
         const d11 = e2x * e2x + e2y * e2y + e2z * e2z;
@@ -1626,13 +1634,13 @@ export class XPBDBagSolver {
         const mx = f1y * f2z - f1z * f2y, my = f1z * f2x - f1x * f2z, mz = f1x * f2y - f1y * f2x;
         const side0 = (qx - q[a]) * mx + (qy - q[a + 1]) * my + (qz - q[a + 2]) * mz;
         const sgn = side0 >= 0 ? 1 : -1;
-        const C = d * sgn - h; // < 0: too close, or crossed during this substep
-        if (C >= 0 || C < -2 * h) continue; // fine, or deep behind (an old crossing: leave it)
+        const C = d * sgn - hh; // < 0: too close, or crossed during this substep
+        if (C >= 0 || C < -2 * hh) continue; // fine, or deep behind (an old crossing: leave it)
         const W = (wi + wj) * half * half + wa * u * u + wb * v * v + wc * w * w;
         // Never move anything more than h in one correction (large jumps add energy)
         let lam = C / W;
         const maxW = Math.max(wi * half, wj * half, wa * u, wb * v, wc * w);
-        if (-lam * maxW > h) lam = -h / maxW;
+        if (-lam * maxW > hh) lam = -hh / maxW;
         const sx = sgn * nx * lam, sy = sgn * ny * lam, sz = sgn * nz * lam;
         const ki = wi * half;
         p[ix] -= ki * sx; p[ix + 1] -= ki * sy; p[ix + 2] -= ki * sz;

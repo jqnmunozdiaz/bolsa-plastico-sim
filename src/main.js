@@ -169,6 +169,10 @@ const bagMaterial = new THREE.MeshPhysicalMaterial({
   depthWrite: true,
 });
 
+// Simple view: matte, flat-shaded, no shadows (cheaper to draw; looks like the printed part)
+const simpleMaterial = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, flatShading: true });
+let simpleView = false;
+
 const bagMesh = new THREE.Mesh(new THREE.BufferGeometry(), bagMaterial);
 bagMesh.castShadow = true;
 bagMesh.receiveShadow = true;
@@ -218,7 +222,8 @@ function readUiParams() {
 function syncGeometry() {
   posAttr.array.set(solver.pos);
   posAttr.needsUpdate = true;
-  bagData.geometry.computeVertexNormals();
+  // Simple view shades flat facets in the shader: smooth normals only for a paused frame
+  if (!simpleView || paused) bagData.geometry.computeVertexNormals();
   bagData.geometry.boundingSphere = null; // recomputed lazily for raycasting/culling
 }
 
@@ -843,6 +848,17 @@ document.getElementById('qualitySeg').addEventListener('click', (e) => {
 document.getElementById('chkSelfCol').addEventListener('change', (e) => {
   solver.params.selfCollision = e.target.checked;
 });
+document.getElementById('chkSimpleView').addEventListener('change', (e) => {
+  simpleView = e.target.checked;
+  bagMesh.material = simpleView ? simpleMaterial : bagMaterial;
+  renderer.shadowMap.enabled = !simpleView;
+  keyLight.castShadow = !simpleView;
+  scene.traverse((o) => {
+    if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true;
+  });
+  syncGeometry();
+});
+
 document.getElementById('chkWireframe').addEventListener('change', (e) => {
   wireMesh.visible = e.target.checked;
 });
@@ -1155,6 +1171,7 @@ const baseName = () => `${OBJECTS[currentObj].file}-${currentRes}`;
 
 document.getElementById('btnExportGlb').addEventListener('click', async () => {
   try {
+    bagData.geometry.computeVertexNormals();
     const glb = await exportGLB(bagMesh, collider.group, document.getElementById('chkExportObstacle').checked, SOLVER_FIXED.floorY);
     downloadBlob(glb, `${baseName()}.glb`, 'model/gltf-binary');
   } catch (err) {
@@ -1163,6 +1180,7 @@ document.getElementById('btnExportGlb').addEventListener('click', async () => {
   }
 });
 document.getElementById('btnExportObj').addEventListener('click', () => {
+  bagData.geometry.computeVertexNormals();
   const obj = exportOBJ(bagMesh, collider.group, document.getElementById('chkExportObstacle').checked, SOLVER_FIXED.floorY);
   downloadBlob(obj, `${baseName()}.obj`, 'text/plain');
 });
@@ -1423,6 +1441,7 @@ function animate(now = performance.now()) {
 
   updatePinMarkers();
   controls.update();
+  if (simpleView) simpleMaterial.color.copy(bagMaterial.color);
   renderer.render(scene, camera);
 }
 
