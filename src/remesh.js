@@ -120,7 +120,10 @@ function matchVertices(from, to) {
  * Returns the set of new vertices that sit on fixed film of the old mesh.
  */
 export function transferState(from, to) {
-  const { tri, bary } = matchVertices(from, to);
+  // The matching only depends on the two rest shapes: kept on `to` for the next transfer
+  let m = to._match;
+  if (!m || m.from !== from.restPos) m = to._match = { from: from.restPos, ...matchVertices(from, to), hinge: null };
+  const { tri, bary } = m;
   const N = to.numVerts;
   const onPinned = new Set();
   for (let i = 0; i < N; i++) {
@@ -141,10 +144,6 @@ export function transferState(from, to) {
   // Plastic creases: share of each hinge's bend that has become permanent, from the nearest old
   // hinge (rest shape), applied to the new hinge's own current bend.
   const share = new Float32Array(from.numBending);
-  const mid = (s, h) => {
-    const a = 3 * s.bendI0[h], b = 3 * s.bendI1[h];
-    return [(s.restPos[a] + s.restPos[b]) / 2, (s.restPos[a + 1] + s.restPos[b + 1]) / 2, (s.restPos[a + 2] + s.restPos[b + 2]) / 2];
-  };
   const wrap = (d) => (d > Math.PI ? d - 2 * Math.PI : d < -Math.PI ? d + 2 * Math.PI : d);
   for (let h = 0; h < from.numBending; h++) {
     const cur = from._computeDihedralAngle(from.pos, from.bendI0[h], from.bendI1[h], from.bendI2[h], from.bendI3[h]);
@@ -152,6 +151,24 @@ export function transferState(from, to) {
     const kept = wrap(from.bendRestAngle[h] - from.bendInitialAngle[h]);
     share[h] = Math.abs(bent) > 0.05 ? Math.max(0, Math.min(1, kept / bent)) : 0;
   }
+  if (!m.hinge) m.hinge = matchHinges(from, to);
+  for (let h = 0; h < to.numBending; h++) {
+    const best = m.hinge[h];
+    const init = to.bendInitialAngle[h];
+    if (best < 0 || share[best] === 0) { to.bendRestAngle[h] = init; continue; }
+    const cur = to._computeDihedralAngle(to.pos, to.bendI0[h], to.bendI1[h], to.bendI2[h], to.bendI3[h]);
+    to.bendRestAngle[h] = init + share[best] * wrap(cur - init);
+  }
+  return onPinned;
+}
+
+/** Nearest old hinge (by rest-shape edge midpoint) of every new hinge, -1 if none near. */
+function matchHinges(from, to) {
+  const mid = (s, h) => {
+    const a = 3 * s.bendI0[h], b = 3 * s.bendI1[h];
+    return [(s.restPos[a] + s.restPos[b]) / 2, (s.restPos[a + 1] + s.restPos[b + 1]) / 2, (s.restPos[a + 2] + s.restPos[b + 2]) / 2];
+  };
+  const out = new Int32Array(to.numBending).fill(-1);
   const cell = Math.max(0.01, 2 * from.meanEdge), inv = 1 / cell;
   const hinges = new Map();
   for (let h = 0; h < from.numBending; h++) {
@@ -174,10 +191,7 @@ export function transferState(from, to) {
         if (d < bd) { bd = d; best = o; }
       }
     }
-    const init = to.bendInitialAngle[h];
-    if (best < 0 || share[best] === 0) { to.bendRestAngle[h] = init; continue; }
-    const cur = to._computeDihedralAngle(to.pos, to.bendI0[h], to.bendI1[h], to.bendI2[h], to.bendI3[h]);
-    to.bendRestAngle[h] = init + share[best] * wrap(cur - init);
+    out[h] = best;
   }
-  return onPinned;
+  return out;
 }

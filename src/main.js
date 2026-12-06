@@ -127,9 +127,10 @@ const SOLVER_FIXED = { thickness: 0.0085, floorY: -0.04, substeps: 7 };
 let currentObj = 'bag';
 let currentRes = 'low'; // resolution of the mesh on screen
 const SIM_RES = 'low'; // the physics always runs on the light mesh
-let detailRes = 'high'; // mesh shown while paused (resolution selector)
+const detailRes = 'xhigh'; // very fine mesh shown while paused
 let refined = null; // while paused at detailRes: the light simulation kept aside, and a snapshot
 let refineTimer = null;
+let fineCache = null; // { obj, data, solver }: the fine mesh, reused from one pause to the next
 let pinModeId = OBJECTS.bag.pinModes[0].id;
 let collider = null; // obstacle controls + mesh (set up before the first object is built)
 let customPins = new Set(); // fixed vertices chosen by hand (pin mode 'custom')
@@ -227,6 +228,7 @@ function syncGeometry() {
  */
 function buildObject(objKey, resKey = SIM_RES) {
   unrefine({ discard: true });
+  if (fineCache && fineCache.obj !== objKey) dropFineCache();
   const obj = OBJECTS[objKey];
   const oldGeometry = bagData ? bagData.geometry : bagMesh.geometry;
   endBagDrag();
@@ -250,11 +252,7 @@ function buildObject(objKey, resKey = SIM_RES) {
   startObject();
 
   for (const btn of document.querySelectorAll('#objSeg button')) btn.classList.toggle('active', btn.dataset.obj === objKey);
-  for (const btn of document.querySelectorAll('#resSeg button')) btn.classList.toggle('active', btn.dataset.res === detailRes);
-  if (objChanged || !document.querySelector('#pinSeg button')) {
-    renderPinSeg();
-    updateResCounts();
-  }
+  if (objChanged || !document.querySelector('#pinSeg button')) renderPinSeg();
   setPaused(false); // a new mesh always starts simulating
   refreshStatus();
 }
@@ -291,9 +289,16 @@ function refine() {
   const obj = OBJECTS[currentObj];
   if (!obj.resolutions[detailRes]) return;
   const low = { data: bagData, solver, res: currentRes, customPins };
-  const data = obj.build(obj.resolutions[detailRes]);
-  const hi = new XPBDBagSolver(data, { ...SOLVER_FIXED, ...readUiParams() });
+  if (!fineCache || fineCache.obj !== currentObj) {
+    dropFineCache();
+    const data = obj.build(obj.resolutions[detailRes]);
+    fineCache = { obj: currentObj, data, solver: new XPBDBagSolver(data, { ...SOLVER_FIXED, ...readUiParams() }) };
+  }
+  const { data, solver: hi } = fineCache;
   hi.setQuality(quality);
+  for (const [k, v] of Object.entries(readUiParams())) hi.setParam(k, v);
+  hi.cancelReferencePose();
+  hi.clearPins();
   const onPinned = transferState(low.solver, hi);
   showMesh(data, hi, detailRes);
   if (low.solver.isWarmingUp()) hi.setPinnedSet(new Set([...hi.leftTipIndices, ...hi.rightTipIndices]));
@@ -312,7 +317,7 @@ function unrefine({ discard = false } = {}) {
   if (!refined) return;
   endBagDrag();
   pinTween = null;
-  const hi = solver, hiData = bagData, r = refined;
+  const hi = solver, r = refined;
   const differs = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return true; return false; };
   const edited = !discard && (differs(hi.pos, r.pos) || differs(hi.vel, r.vel) || differs(hi.pinned, r.pinned));
   refined = null;
@@ -330,9 +335,14 @@ function unrefine({ discard = false } = {}) {
   } else {
     customPins = r.low.customPins;
   }
-  hiData.geometry.dispose();
   syncGeometry();
   refreshStatus();
+}
+
+function dropFineCache() {
+  if (!fineCache) return;
+  fineCache.data.geometry.dispose();
+  fineCache = null;
 }
 
 /**
@@ -1091,26 +1101,6 @@ for (const [el, key] of [
 }
 updateWindUi();
 
-// Mesh resolution selector (vertex counts computed from the actual generator of the current object)
-function updateResCounts() {
-  const obj = OBJECTS[currentObj];
-  for (const [key, r] of Object.entries(obj.resolutions)) {
-    const probe = obj.build(r);
-    const k = (probe.numVertices / 1000).toLocaleString('es-ES', { maximumFractionDigits: 1 });
-    document.querySelector(`#resSeg button[data-res="${key}"] small`).textContent = `${k}k vért.`;
-    probe.geometry.dispose();
-  }
-}
-document.getElementById('resSeg').addEventListener('click', (e) => {
-  const btn = e.target.closest('button[data-res]');
-  if (!btn || btn.dataset.res === detailRes || !solver) return;
-  detailRes = btn.dataset.res;
-  for (const b of document.querySelectorAll('#resSeg button')) b.classList.toggle('active', b.dataset.res === detailRes);
-  if (paused) {
-    unrefine(); // keeps any edits made on the old detailed mesh
-    refineSoon(0);
-  }
-});
 document.getElementById('objSeg').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-obj]');
   if (!btn || btn.dataset.obj === currentObj) return;
@@ -1230,7 +1220,6 @@ function collectSettings() {
     app: 'simulador-laminas',
     version: 1,
     object: currentObj,
-    res: detailRes,
     pinMode: pinModeId,
     customPins: pinModeId === 'custom' ? [...customPins] : undefined,
     quality,
@@ -1268,7 +1257,6 @@ function applySettings(s) {
   if (['fast', 'normal', 'high'].includes(s.quality)) document.querySelector(`#qualitySeg [data-quality="${s.quality}"]`).click();
 
   const objKey = OBJECTS[s.object] ? s.object : currentObj;
-  if (['low', 'mid', 'high'].includes(s.res)) detailRes = s.res;
   buildObject(objKey);
   if (s.pinMode === 'custom' && Array.isArray(s.customPins)) {
     pinModeId = 'custom';

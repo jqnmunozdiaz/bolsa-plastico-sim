@@ -370,14 +370,7 @@
               <button type="button" data-obj="pillow">Cojín</button>
             </div>
           </div>
-          <div class="ctl" data-info="La simulación corre siempre con la malla <b>Baja</b> (rápida). Al <b>pausar</b>, el fotograma se pasa a la malla elegida aquí para verlo con más detalle, exportarlo (STL, GLB, PNG…) o retocarlo. Al <b>reanudar</b> vuelve a la malla Baja y sigue exactamente donde estaba (con los cambios que hayas hecho en pausa). Más vértices = superficie más suave y STL más detallado; tarda un segundo en afinar.">
-            <div class="ctl-head"><span class="ctl-name">Resolución en pausa</span></div>
-            <div class="seg" id="resSeg">
-              <button type="button" data-res="low">Baja<small>2,1k vért.</small></button>
-              <button type="button" data-res="mid">Media<small>4,6k vért.</small></button>
-              <button type="button" data-res="high" class="active">Alta<small>8,5k vért.</small></button>
-            </div>
-          </div>
+
           <div class="section-title">Puntos fijos</div>
           <div class="ctl" style="border-top:none" data-info="Qué partes del objeto quedan sujetas en el aire; lo demás cuelga, cae y se mueve libremente. <b>Bolsa</b>: las asas. <b>Lámina</b>: dos esquinas (ropa tendida), todo el borde superior (cortina), el borde izquierdo (bandera en su mástil) o una esquina; <b>Suelta</b> cae plana. <b>Tela redonda</b>: el centro o un punto del borde. <b>Cojín</b>: en el suelo o colgado. Si fijas o sueltas puntos a mano (herramienta <b>Fijar / soltar</b>), pasa a <b>personalizado</b>.">
             <div class="ctl-head"><span class="ctl-name">Preajuste</span><span class="ctl-hint" id="pinHint"></span></div>
@@ -472,7 +465,7 @@
           <div class="ctl ctl-check" data-info="Impide que la tela se atraviese a sí misma al arrugarse: los puntos se mantienen separados y, además, ningún punto puede cruzar un triángulo de otra parte de la tela (comprobación que se hace más o menos a menudo según la <b>Calidad</b>). Desactivarla acelera bastante la simulación, pero la tela se cruza consigo misma.">
             <div class="ctl-head"><label for="chkSelfCol">Autocolisión</label><input type="checkbox" id="chkSelfCol" checked /></div>
           </div>
-          <div class="ctl ctl-check" data-info="Dibuja los triángulos de la malla física sobre la bolsa; útil para comparar resoluciones.">
+          <div class="ctl ctl-check" data-info="Dibuja los triángulos de la malla sobre el objeto. La física corre en una malla ligera (~2.000 vértices); en <b>pausa</b> se muestra una malla muy fina (~19.000) con la misma forma.">
             <div class="ctl-head"><label for="chkWireframe">Ver malla (wireframe)</label><input type="checkbox" id="chkWireframe" /></div>
           </div>
 
@@ -641,7 +634,7 @@
 
         <!-- ===== Exportar ===== -->
         <section class="tab-pane" data-tab="export" role="tabpanel" hidden>
-          <div class="ctl" data-info="El STL se exporta como sólido cerrado y reparado (sin auto-intersecciones ni aristas compartidas), con Z hacia arriba y reducido proporcionalmente para que ningún eje (X, Y, Z) supere <b>24 cm</b> en la placa. Los huecos cerrados (el interior del cojín, bolsas de aire atrapadas) se rellenan: el laminador los imprime con relleno. La reparación tarda 2–15 s según la resolución.">
+          <div class="ctl" data-info="El STL se exporta como sólido cerrado y reparado (sin auto-intersecciones ni aristas compartidas), con Z hacia arriba y reducido proporcionalmente para que ningún eje (X, Y, Z) supere <b>24 cm</b> en la placa. Los huecos cerrados (el interior del cojín, bolsas de aire atrapadas) se rellenan: el laminador los imprime con relleno. Con la simulación <b>en pausa</b> se exporta la malla muy fina (~19.000 vértices); la reparación tarda en torno a un minuto (en marcha se exporta la malla ligera, en unos segundos).">
             <div class="ctl-head"><span class="ctl-name">STL imprimible</span><span class="ctl-hint" style="margin-left:auto">máx. 24 cm por eje</span></div>
             <p class="pane-note">Pausa la simulación (Espacio) en el momento que quieras imprimir y descarga.</p>
             <button class="action-btn wide" id="btnDownloadStl" disabled title="Pausa la simulación (Espacio) para descargar el STL">Descargar STL</button>

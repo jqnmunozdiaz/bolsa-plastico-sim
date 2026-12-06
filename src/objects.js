@@ -3,7 +3,7 @@ import { createSheet, createRoundCloth, createPillow } from './shapes.js';
 
 /**
  * The objects the simulator can show. Each one defines:
- *  - resolutions: low / mid / high mesh settings (~2k, ~4.5k, ~8.5k vertices)
+ *  - resolutions: low (~2k vertices, the one that simulates) and xhigh (~19k, shown when paused)
  *  - build(res): mesh data for the solver and the renderer
  *  - pinModes: which named vertex groups are held fixed (first = default)
  *  - place(solver, groups): puts the object in its starting position and pins the groups
@@ -26,7 +26,7 @@ export const OBJECTS = {
   bag: {
     label: 'Bolsa',
     file: 'bolsa',
-    resolutions: { low: { nx: 24, ng: 6, nv: 40 }, mid: { nx: 36, ng: 8, nv: 60 }, high: { nx: 48, ng: 12, nv: 80 } },
+    resolutions: { low: { nx: 24, ng: 6, nv: 40 }, xhigh: { nx: 72, ng: 18, nv: 120 } },
     build: (r) => createSupermarketBagGeometry({ ...BAG_SHAPE, ...r }),
     pinModes: [
       { id: 'both', label: 'Ambas asas', groups: ['left', 'right'] },
@@ -45,7 +45,7 @@ export const OBJECTS = {
   sheet: {
     label: 'Lámina',
     file: 'lamina',
-    resolutions: { low: { nx: 52, ny: 37 }, mid: { nx: 78, ny: 56 }, high: { nx: 104, ny: 74 } },
+    resolutions: { low: { nx: 52, ny: 37 }, xhigh: { nx: 156, ny: 111 } },
     build: (r) => createSheet({ width: 0.7, height: 0.5, ...r }),
     pinModes: [
       { id: 'corners', label: 'Esquinas', groups: ['tl', 'tr'] },
@@ -76,7 +76,7 @@ export const OBJECTS = {
   round: {
     label: 'Tela redonda',
     file: 'tela-redonda',
-    resolutions: { low: { rings: 26 }, mid: { rings: 39 }, high: { rings: 53 } },
+    resolutions: { low: { rings: 26 }, xhigh: { rings: 80 } },
     build: (r) => createRoundCloth({ radius: 0.3, y: 0.62, ...r }),
     pinModes: [
       { id: 'centre', label: 'Centro', groups: ['centre'] },
@@ -97,7 +97,7 @@ export const OBJECTS = {
   pillow: {
     label: 'Cojín',
     file: 'cojin',
-    resolutions: { low: { nx: 40, ny: 27 }, mid: { nx: 60, ny: 41 }, high: { nx: 80, ny: 54 } },
+    resolutions: { low: { nx: 40, ny: 27 }, xhigh: { nx: 120, ny: 81 } },
     build: (r) => createPillow({ width: 0.5, depth: 0.34, y: 0, ...r }),
     pinModes: [
       { id: 'none', label: 'En el suelo', groups: [] },
