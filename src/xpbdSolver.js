@@ -14,6 +14,7 @@ export class XPBDBagSolver {
     this.indices = bagMeshData.indices;
     this.leftTipIndices = bagMeshData.leftTipIndices ?? [];
     this.rightTipIndices = bagMeshData.rightTipIndices ?? [];
+    this.handleArc = bagMeshData.handleArc ?? null;
     // Named groups of vertices that can be fixed in place (bag: the two handle tips)
     this.pinGroups = bagMeshData.pinGroups ?? { left: this.leftTipIndices, right: this.rightTipIndices };
     this.pinCandidates = Int32Array.from(new Set(Object.values(this.pinGroups).flat()));
@@ -305,6 +306,15 @@ export class XPBDBagSolver {
     );
   }
 
+  /** Radius of the "fingers" the handle loops hang from (m). */
+  static HANDLE_ROD_R = 0.022;
+  /**
+   * A hand takes each handle with the fingers pointing towards the viewer, so the strap turns
+   * about a quarter turn above the bag and the hole faces the front (as in photos of bags held
+   * by the handles).
+   */
+  static HANDLE_TWIST = Math.PI / 2;
+
   /**
    * Marks the film within a few mesh rings (measured along the film) of any fixed vertex. Fixed
    * points are often gathered together (bag handles), so nearby film is bunched on purpose:
@@ -382,7 +392,42 @@ export class XPBDBagSolver {
     this.invMass.set(this.baseInvMass);
   }
 
-  pinHandles(leftOffset, rightOffset) {
+  /**
+   * Holds each handle like a hand does: the welded top seal lies on top of a finger-thick bar
+   * (axis along the bag's width, turned by `yaw`), and the front and back straps wrap down its
+   * two sides. The straps leave the bar apart, so the handle hangs as an open loop with a hole
+   * between its front and back, as a real T-shirt bag handle does. `twist` turns each grip
+   * further (left one way, right the other) so the holes face the viewer.
+   */
+  pinHandles(leftOffset, rightOffset, yaw = 0, twist = XPBDBagSolver.HANDLE_TWIST) {
+    const r = XPBDBagSolver.HANDLE_ROD_R, arc = this.handleArc;
+    const wrapGroup = (indices, target, turn) => {
+      if (indices.length === 0) return;
+      const cy = Math.cos(turn), sy = Math.sin(turn);
+      let cx = 0;
+      for (const idx of indices) cx += this.restPos[3 * idx] / indices.length;
+      for (const idx of indices) {
+        const th = arc[idx] / r;
+        const lx = (this.restPos[3 * idx] - cx) * 0.85; // the hand bunches the seal a little
+        const ly = r * Math.cos(th) - r;
+        const lz = r * Math.sin(th);
+        this.pinned[idx] = 1;
+        this.invMass[idx] = 0.0;
+        this.pinTarget[3 * idx] = target.x + lx * cy - lz * sy;
+        this.pinTarget[3 * idx + 1] = target.y + ly;
+        this.pinTarget[3 * idx + 2] = target.z + lx * sy + lz * cy;
+        for (let k = 0; k < 3; k++) {
+          this.pos[3 * idx + k] = this.pinTarget[3 * idx + k];
+          this.prevPos[3 * idx + k] = this.pinTarget[3 * idx + k];
+        }
+      }
+    };
+    if (arc) {
+      wrapGroup(this.leftTipIndices, leftOffset, yaw + twist);
+      wrapGroup(this.rightTipIndices, rightOffset, yaw - twist);
+      this._pinVersion++;
+      return;
+    }
     // Compute centroids of left and right handle tips in rest space
     const pinGroup = (indices, target) => {
       if (indices.length === 0) return;
@@ -456,7 +501,8 @@ export class XPBDBagSolver {
     // Pin handles suspended in mid-air: left handle tall & forward, right handle lower & back
     this.pinHandles(
       { x: -0.105, y: 0.61, z: 0.05 },
-      { x: 0.108, y: 0.495, z: -0.05 }
+      { x: 0.108, y: 0.495, z: -0.05 },
+      0.45 // same turn as the bag
     );
 
     // If a warm-up was already running, keep the user's original values

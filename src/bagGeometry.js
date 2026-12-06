@@ -21,7 +21,9 @@ export function createSupermarketBagGeometry(options = {}) {
   const ivMouth = Math.floor(nv * 0.69); // mouth bottom at 69% height -> smaller, realistic handles
   // Resolution-independent proportions (tuned at nx = 24, nv = 40)
   const handleCols = Math.max(2, Math.round(nx / 6)); // narrower handle straps on front/back
-  const tipRows = Math.max(1, Math.round(nv / 40)); // rows welded/pinned at each handle tip
+  // A hand holds the handle loop by its welded top: the top seal plus the front and back strap
+  // film that wraps over the fingers (about 2 cm of strap below the seal on each side).
+  const gripArc = options.gripArc ?? 0.03;
   const rimMargin = 3 * nv / 40; // gap between U-rim top and handle tips
   const halfNx = nx / 2;
   const mouthHalfCols = halfNx - handleCols; // center columns that stop at the U-rim
@@ -42,6 +44,19 @@ export function createSupermarketBagGeometry(options = {}) {
     return ivMouth + uCurve * (nv - rimMargin - ivMouth);
   }
 
+  // The mouth is cut through all four layers, so where the gusset is deeper than the handle strap
+  // the cut also takes away the gusset's inner fold: above that height each handle is two
+  // separate straps (front and back, each with half of the gusset folded under it), joined only
+  // by the top seal. That leaves the through-hole a hand or a forearm slides into.
+  const foldD = halfNx - (nx * G) / W; // distance (in front columns) from the centre to the fold
+  // Real T-shirt bags are die-cut with almost vertical sides next to the handles, so the slit
+  // starts low: about a quarter of the way from the mouth bottom to the top (a ~12 cm hole).
+  const foldCutRow = foldD < mouthHalfCols
+    ? Math.round(ivMouth + (options.holeStart ?? 0.25) * (nv - ivMouth))
+    : nv + 1; // narrow gusset: the fold stays inside the strap, no cut
+  const foldCols = [nx + ng / 2, 2 * nx + ng + ng / 2];
+  const gridIdxB = Array.from({ length: nv + 1 }, () => new Int32Array(NU).fill(-1)); // back-half copies
+
   // Precompute top row (float) for each column iu
   const colTopRow = new Float32Array(NU);
   for (let iu = 0; iu < NU; iu++) {
@@ -61,10 +76,12 @@ export function createSupermarketBagGeometry(options = {}) {
   const isLeftHandleTip = [];
   const isRightHandleTip = [];
   const isGusset = [];
+  const handleArc = []; // signed length along the strap from the top seal: + front, - back
   const isBottom = [];
 
-  function addVertex(x, y, z, u, v, leftTip, rightTip, gusset, bottom) {
+  function addVertex(x, y, z, u, v, leftTip, rightTip, gusset, bottom, arc = 0) {
     const idx = positions.length / 3;
+    handleArc.push(arc);
     positions.push(x, y, z);
     uvs.push(u, v);
     isLeftHandleTip.push(leftTip);
@@ -90,7 +107,7 @@ export function createSupermarketBagGeometry(options = {}) {
       const s = (effectiveV - vMouthNorm) / (1 - vMouthNorm);
       // Only pinch columns that belong to the handles
       if (colTopRow[iuLocal] >= nv - 0.5) {
-        return cx + (x - cx) * (1 - 0.42 * Math.pow(s, 1.7));
+        return cx + (x - cx) * (1 - 0.22 * Math.pow(s, 1.7)); // keep a 4-5 cm wide top seal
       }
       return x;
     };
@@ -180,8 +197,14 @@ export function createSupermarketBagGeometry(options = {}) {
       const y = vNorm * H;
       const { x, z, gusset } = getPerimeterXZ(iu, vNorm, vNorm);
 
-      const isLeft = iv >= nv - tipRows && (iu <= handleCols || iu >= 2 * nx + ng - handleCols);
-      const isRight = iv >= nv - tipRows && (iu >= nx - handleCols && iu <= nx + ng + handleCols);
+      // Held part of each handle: the top seal (all layers) and, on the front and back straps
+      // only, the rows within gripArc of it. The gusset below the seal stays free.
+      const below = ((nv - iv) / nv) * H;
+      const strapFront = iu <= nx, strapBack = iu >= nx + ng && iu <= 2 * nx + ng;
+      const held = iv === nv || ((strapFront || strapBack) && below <= gripArc + 1e-9);
+      const isLeft = held && (iu <= handleCols || iu >= 2 * nx + ng - handleCols);
+      const isRight = held && (iu >= nx - handleCols && iu <= nx + ng + handleCols);
+      const arc = iv === nv ? 0 : strapFront ? below : strapBack ? -below : 0;
 
       gridIdx[iv][iu] = addVertex(
         x,
@@ -192,8 +215,13 @@ export function createSupermarketBagGeometry(options = {}) {
         isLeft,
         isRight,
         gusset,
-        iv === 0
+        iv === 0,
+        arc
       );
+      // Cut gusset fold: a second, coincident vertex for the back half (above the cut start)
+      if (iv > foldCutRow && foldCols.includes(iu)) {
+        gridIdxB[iv][iu] = addVertex(x, y, z, iu / NU, vNorm, isLeft, isRight, gusset, false, arc);
+      }
     }
   }
 
@@ -202,9 +230,11 @@ export function createSupermarketBagGeometry(options = {}) {
 
   for (const [iu, iv] of activeQuads) {
     const iuNext = (iu + 1) % NU;
-    const v00 = gridIdx[iv][iu];
+    // The quad right of a cut fold uses the fold's back-half copies
+    const left = (row) => (gridIdxB[row][iu] >= 0 ? gridIdxB[row][iu] : gridIdx[row][iu]);
+    const v00 = left(iv);
     const v10 = gridIdx[iv][iuNext];
-    const v01 = gridIdx[iv + 1][iu];
+    const v01 = left(iv + 1);
     const v11 = gridIdx[iv + 1][iuNext];
 
     if (v00 < 0 || v10 < 0 || v01 < 0 || v11 < 0) continue;
@@ -298,6 +328,7 @@ export function createSupermarketBagGeometry(options = {}) {
     rightTipIndices,
     gussetIndices,
     bottomIndices,
+    handleArc: new Float32Array(handleArc),
     dimensions: { W, H, G, t0, nx, ng, nv }
   };
 }
