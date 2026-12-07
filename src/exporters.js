@@ -63,13 +63,13 @@ export function createRecorder(canvas, { onStop }) {
       return rec ? (performance.now() - started) / 1000 : 0;
     },
     supported: typeof MediaRecorder !== 'undefined' && !!canvas.captureStream,
-    start() {
+    start({ bitrate = 8e6 } = {}) {
       const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((m) =>
         MediaRecorder.isTypeSupported(m)
       );
       const stream = canvas.captureStream(60);
       chunks = [];
-      rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 8e6 } : undefined);
+      rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: bitrate } : undefined);
       rec.ondataavailable = (e) => {
         if (e.data && e.data.size) chunks.push(e.data);
       };

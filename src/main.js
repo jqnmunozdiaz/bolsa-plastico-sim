@@ -1225,9 +1225,23 @@ if (!recorder.supported) {
   btnRecord.disabled = true;
   btnRecord.title = 'Este navegador no permite grabar vídeo del lienzo';
 }
+// Video formats: the screen as it is, or a fixed size. With a fixed size the view on screen is
+// framed to that shape (so you compose the shot), and the clip is drawn at exactly that size.
+const VIDEO_FORMATS = { screen: null, hd: [1920, 1080], square: [1080, 1080], vertical: [1080, 1920] };
+let videoFormat = 'screen';
+document.getElementById('videoFormatSeg').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-format]');
+  if (!b || recorder.active) return;
+  videoFormat = b.dataset.format;
+  for (const x of document.querySelectorAll('#videoFormatSeg button')) x.classList.toggle('active', x === b);
+  fitCamera();
+});
+
 function stopRecording() {
   if (!recorder.active) return;
   recorder.stop();
+  fitCamera(); // back to the on-screen size
+  document.getElementById('videoFormatSeg').classList.remove('locked');
   clearInterval(recordTimer);
   btnRecord.textContent = '● Grabar vídeo';
   btnRecord.classList.remove('toggled');
@@ -1235,7 +1249,14 @@ function stopRecording() {
   btnRecordTurn.textContent = '● Grabar una vuelta';
 }
 function startRecording() {
-  recorder.start();
+  const f = VIDEO_FORMATS[videoFormat];
+  if (f) {
+    renderer.setPixelRatio(1);
+    renderer.setSize(f[0], f[1], false); // exact pixels; the on-screen frame keeps its size
+  }
+  document.getElementById('videoFormatSeg').classList.add('locked');
+  // ~6 bits per pixel per second: about 12 Mbit/s at 1080p
+  recorder.start({ bitrate: f ? Math.round(f[0] * f[1] * 6) : 8e6 });
   btnRecord.classList.add('toggled');
   const tick = () => {
     const s = Math.floor(recorder.seconds);
@@ -1437,10 +1458,29 @@ if (sharedMatch) {
 // 6. Animation Loop
 /** Portrait screens (phones): zoom out so the whole object fits across the narrow width. */
 function fitCamera() {
-  camera.aspect = window.innerWidth / window.innerHeight;
+  const ww = window.innerWidth, wh = window.innerHeight;
+  const f = VIDEO_FORMATS[videoFormat];
+  let cw = ww, ch = wh;
+  if (f) {
+    // Largest frame of the video's shape that fits the window, centred (letterbox)
+    const a = f[0] / f[1];
+    if (ww / wh > a) cw = Math.round(wh * a);
+    else ch = Math.round(ww / a);
+  }
+  camera.aspect = cw / ch;
   camera.zoom = Math.min(1, camera.aspect * 1.25);
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(cw, ch);
+  const c = renderer.domElement;
+  c.style.position = f ? 'absolute' : '';
+  c.style.left = f ? `${(ww - cw) / 2}px` : '';
+  c.style.top = f ? `${(wh - ch) / 2}px` : '';
+  app.classList.toggle('framed', !!f);
+  if (f && recorder.active) {
+    renderer.setPixelRatio(1);
+    renderer.setSize(f[0], f[1], false);
+  }
 }
 window.addEventListener('resize', fitCamera);
 fitCamera();
