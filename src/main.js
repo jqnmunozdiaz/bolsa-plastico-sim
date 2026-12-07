@@ -1225,14 +1225,16 @@ if (!recorder.supported) {
   btnRecord.disabled = true;
   btnRecord.title = 'Este navegador no permite grabar vídeo del lienzo';
 }
-btnRecord.addEventListener('click', () => {
-  if (recorder.active) {
-    recorder.stop();
-    clearInterval(recordTimer);
-    btnRecord.textContent = '● Grabar vídeo';
-    btnRecord.classList.remove('toggled');
-    return;
-  }
+function stopRecording() {
+  if (!recorder.active) return;
+  recorder.stop();
+  clearInterval(recordTimer);
+  btnRecord.textContent = '● Grabar vídeo';
+  btnRecord.classList.remove('toggled');
+  btnRecordTurn.classList.remove('toggled');
+  btnRecordTurn.textContent = '● Grabar una vuelta';
+}
+function startRecording() {
   recorder.start();
   btnRecord.classList.add('toggled');
   const tick = () => {
@@ -1241,6 +1243,37 @@ btnRecord.addEventListener('click', () => {
   };
   tick();
   recordTimer = setInterval(tick, 500);
+}
+btnRecord.addEventListener('click', () => {
+  if (recorder.active) {
+    if (turntable.isRunning()) turntable.goHome(); // a recorded turn ends with the clip
+    stopRecording();
+    return;
+  }
+  startRecording();
+});
+
+// One exact cycle of the turntable, recorded from start to end and downloaded
+const btnRecordTurn = document.getElementById('btnRecordTurn');
+if (!recorder.supported) {
+  btnRecordTurn.disabled = true;
+  btnRecordTurn.title = btnRecord.title;
+}
+btnRecordTurn.addEventListener('click', () => {
+  if (recorder.active) {
+    // Stopping early: cut the clip now and bring the bag back softly
+    stopRecording();
+    turntable.goHome();
+    return;
+  }
+  turntable.playOne({
+    onStart: () => {
+      startRecording();
+      btnRecordTurn.classList.add('toggled');
+      btnRecordTurn.textContent = '■ Detener grabación';
+    },
+    onEnd: stopRecording,
+  });
 });
 
 function encodeF32(arr) {

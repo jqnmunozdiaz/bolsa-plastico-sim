@@ -135,8 +135,39 @@ export function setupTurntable({ scene, camera, renderer, turnGroup, getBagCente
     refreshButton();
   }
 
+  /**
+   * Plays exactly one cycle of the chosen motion, for a video: a turn that starts and ends at
+   * rest (Una vuelta), one turn at constant speed whose end matches its start, so the clip
+   * loops seamlessly (Continuo), or one full back-and-forth at full amplitude (Vaivén).
+   * `onStart` runs right away and `onEnd` after a short still moment at each end.
+   */
+  const PAD = 0.4; // still seconds before and after the motion
+  function playOne({ onStart, onEnd } = {}) {
+    if (run) {
+      run = null;
+      lastAngle = 0;
+    }
+    start();
+    run.mode = mode === 'once' ? 'once' : mode === 'loop' ? 'loopExact' : 'swayExact';
+    run.t = -PAD;
+    run.onEnd = onEnd;
+    onStart?.();
+    refreshButton();
+  }
+
   function stop(keepButton = false) {
     if (!run) return;
+    if (run.onEnd) {
+      // Stopping a recorded cycle early: ease back out like a normal stop, then end the clip
+      run.mode = run.mode === 'swayExact' ? 'sway' : 'loop';
+      if (run.mode === 'sway') {
+        run.env = 1;
+        run.t = Math.max(run.t, 0);
+      } else run.w = run.onceSpeed ?? (2 * Math.PI) / Math.max(0.5, period);
+      run.stopping = true;
+      if (!keepButton) refreshButton();
+      return;
+    }
     if (run.mode === 'once') {
       // A single turn finishes on its own; stopping early eases out from the current speed
       run.mode = 'loop';
@@ -172,9 +203,29 @@ export function setupTurntable({ scene, camera, renderer, turnGroup, getBagCente
       return;
     }
     const T = Math.max(0.5, period);
+    if (run.tail !== undefined) {
+      // Exact cycle finished: hold still a moment, then hand over (e.g. stop the recording)
+      run.tail -= dt;
+      if (run.tail <= 0) {
+        const cb = run.onEnd;
+        run = null;
+        refreshButton();
+        cb?.();
+      }
+      return;
+    }
     run.t += dt;
     let angle = lastAngle;
-    if (run.mode === 'once') {
+    if (run.t < 0) {
+      angle = 0; // lead-in
+    } else if (run.mode === 'loopExact' || run.mode === 'swayExact') {
+      const k = Math.min(1, run.t / T);
+      angle = run.mode === 'loopExact' ? 2 * Math.PI * k : swayAmp * Math.sin(2 * Math.PI * k);
+      if (k >= 1) {
+        angle = run.mode === 'loopExact' ? 2 * Math.PI : 0;
+        run.done = true;
+      }
+    } else if (run.mode === 'once') {
       const k = Math.min(1, run.t / T);
       angle = 2 * Math.PI * smooth(k);
       run.onceSpeed = (angle - lastAngle) / dt;
@@ -197,6 +248,10 @@ export function setupTurntable({ scene, camera, renderer, turnGroup, getBagCente
     }
     rotateBy(run.dir, angle - lastAngle);
     lastAngle = angle;
+    if (run.done && run.onEnd) {
+      run.tail = PAD;
+      return;
+    }
     if (run.done) {
       const again = run.restartOnStop;
       run = null;
@@ -282,5 +337,5 @@ export function setupTurntable({ scene, camera, renderer, turnGroup, getBagCente
   });
   highlight();
 
-  return { update, goHome, isTurned: () => !!run || !!homing || turnGroup.quaternion.w < 0.999999 };
+  return { update, goHome, playOne, isRunning: () => !!run, isTurned: () => !!run || !!homing || turnGroup.quaternion.w < 0.999999 };
 }

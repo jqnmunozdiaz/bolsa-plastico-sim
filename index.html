@@ -673,6 +673,10 @@
             <button class="action-btn" id="btnSpin" title="Empieza o detiene el giro (tecla G)">▶ Girar</button>
             <button class="action-btn" id="btnSpinHome" title="Lleva la bolsa suavemente a su orientación original">Volver al inicio</button>
           </div>
+          <div class="ctl" data-info="Graba en vídeo (WebM, sin cursor ni panel) exactamente un ciclo del movimiento elegido, con el eje, la duración y el sentido de arriba, y lo descarga al terminar. <b>Una vuelta</b> = 360° que arrancan y terminan quietos. <b>Continuo</b> = una vuelta a velocidad constante: el final empalma con el comienzo, así el vídeo se puede repetir en bucle sin salto. <b>Vaivén</b> = un vaivén completo de ida y vuelta. Deja un instante quieto al principio y al final. Pulsa otra vez para cortar antes.">
+            <div class="ctl-head"><span class="ctl-name">Vídeo del giro</span></div>
+            <button class="action-btn wide" id="btnRecordTurn" title="Graba exactamente un ciclo del giro y descarga el vídeo">● Grabar una vuelta</button>
+          </div>
         </section>
 
         <!-- ===== Exportar ===== -->
@@ -705,7 +709,7 @@
           </div>
 
           <div class="section-title">Vídeo</div>
-          <div class="ctl" style="border-top:none" data-info="Graba lo que se ve en la escena 3D (sin el panel) en un vídeo WebM. Pulsa otra vez para detener y descargar. Puedes mover la cámara, cambiar el viento o arrastrar la tela mientras grabas.">
+          <div class="ctl" style="border-top:none" data-info="Graba lo que se ve en la escena 3D (sin el panel) en un vídeo WebM. Pulsa otra vez para detener y descargar. Puedes mover la cámara, cambiar el viento o arrastrar la tela mientras grabas. Para grabar exactamente una vuelta de la bolsa, usa <b>Grabar una vuelta</b> en la pestaña Escena (Ejes y giro).">
             <button class="action-btn wide" id="btnRecord" title="Empieza a grabar la escena en vídeo">● Grabar vídeo</button>
           </div>
 
