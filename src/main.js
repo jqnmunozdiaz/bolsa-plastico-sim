@@ -1218,7 +1218,7 @@ document.getElementById('btnExportObj').addEventListener('click', () => {
 
 const btnRecord = document.getElementById('btnRecord');
 const recorder = createRecorder(renderer.domElement, {
-  onStop: (blob) => downloadBlob(blob, `simulacion-${baseName()}-${stamp()}.webm`, 'video/webm'),
+  onStop: (blob, ext, mime) => downloadBlob(blob, `simulacion-${baseName()}-${stamp()}.${ext}`, mime),
 });
 let recordTimer = null;
 if (!recorder.supported) {
@@ -1229,6 +1229,7 @@ if (!recorder.supported) {
 // framed to that shape (so you compose the shot), and the clip is drawn at exactly that size.
 const VIDEO_FORMATS = { screen: null, hd: [1920, 1080], square: [1080, 1080], vertical: [1080, 1920] };
 let videoFormat = 'screen';
+let recordSize = null; // canvas pixels while recording (fixed, even numbers for H.264)
 document.getElementById('videoFormatSeg').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-format]');
   if (!b || recorder.active) return;
@@ -1240,6 +1241,7 @@ document.getElementById('videoFormatSeg').addEventListener('click', (e) => {
 function stopRecording() {
   if (!recorder.active) return;
   recorder.stop();
+  recordSize = null;
   fitCamera(); // back to the on-screen size
   document.getElementById('videoFormatSeg').classList.remove('locked');
   clearInterval(recordTimer);
@@ -1250,10 +1252,12 @@ function stopRecording() {
 }
 function startRecording() {
   const f = VIDEO_FORMATS[videoFormat];
-  if (f) {
-    renderer.setPixelRatio(1);
-    renderer.setSize(f[0], f[1], false); // exact pixels; the on-screen frame keeps its size
-  }
+  const c = renderer.domElement;
+  // Exact pixels of the format, or the screen's own size rounded to even numbers; the size is
+  // kept for the whole clip (the on-screen frame keeps its size)
+  recordSize = f ? [...f] : recorder.evenSize(c.width, c.height);
+  renderer.setPixelRatio(1);
+  renderer.setSize(recordSize[0], recordSize[1], false);
   document.getElementById('videoFormatSeg').classList.add('locked');
   // ~6 bits per pixel per second: about 12 Mbit/s at 1080p
   recorder.start({ bitrate: f ? Math.round(f[0] * f[1] * 6) : 8e6 });
@@ -1477,9 +1481,9 @@ function fitCamera() {
   c.style.left = f ? `${(ww - cw) / 2}px` : '';
   c.style.top = f ? `${(wh - ch) / 2}px` : '';
   app.classList.toggle('framed', !!f);
-  if (f && recorder.active) {
+  if (recordSize && recorder.active) {
     renderer.setPixelRatio(1);
-    renderer.setSize(f[0], f[1], false);
+    renderer.setSize(recordSize[0], recordSize[1], false);
   }
 }
 window.addEventListener('resize', fitCamera);
@@ -1548,6 +1552,7 @@ function animate(now = performance.now()) {
   controls.update();
   if (simpleView) simpleMaterial.color.copy(bagMaterial.color);
   renderer.render(scene, camera);
+  recorder.captureFrame(); // no-op unless recording
 }
 
 animate();
