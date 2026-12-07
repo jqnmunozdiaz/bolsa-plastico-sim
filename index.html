@@ -324,6 +324,33 @@
       color: #475569;
       pointer-events: none;
     }
+    .rec-btn {
+      position: absolute;
+      left: 16px;
+      top: 14px;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 13px 7px 11px;
+      border-radius: 999px;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      background: rgba(255, 255, 255, 0.85);
+      backdrop-filter: blur(10px);
+      font: 700 12px/1 system-ui, sans-serif;
+      letter-spacing: 0.04em;
+      color: #0f172a;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+      font-variant-numeric: tabular-nums;
+    }
+    .rec-btn:hover { border-color: #dc2626; }
+    .rec-btn:disabled { opacity: 0.4; cursor: default; }
+    .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #dc2626; }
+    .rec-btn.recording { background: #dc2626; border-color: #dc2626; color: #fff; }
+    .rec-btn.recording .rec-dot { border-radius: 2px; background: #fff; animation: rec-blink 1s steps(2, start) infinite; }
+    @keyframes rec-blink { to { opacity: 0.35; } }
+    @media (max-width: 640px) { .rec-btn { top: 40px; left: 8px; } }
   </style>
 </head>
 <body>
@@ -636,7 +663,7 @@
             <button class="action-btn" id="btnScreenshot" title="Descarga lo que se ve ahora como imagen PNG">Captura PNG</button>
             <button class="action-btn" id="btnResetScene" title="Vuelve al fondo, luces, colores y vista por defecto">Restablecer escena</button>
           </div>
-          <div class="ctl ctl-check" data-info="Esconde la flecha del ratón mientras está sobre la escena, para grabar la pantalla sin que se vea. El botón <b>Grabar vídeo</b> (pestaña Exportar) ya graba solo la escena, sin cursor ni panel.">
+          <div class="ctl ctl-check" data-info="Esconde la flecha del ratón mientras está sobre la escena, para grabar la pantalla sin que se vea. El botón <b>REC</b> (arriba a la izquierda) ya graba solo la escena, sin cursor ni panel.">
             <div class="ctl-head"><label for="chkHideCursor">Ocultar el cursor sobre la escena</label><input type="checkbox" id="chkHideCursor" /></div>
           </div>
 
@@ -675,10 +702,6 @@
             <button class="action-btn" id="btnSpin" title="Empieza o detiene el giro (tecla G)">▶ Girar</button>
             <button class="action-btn" id="btnSpinHome" title="Lleva la bolsa suavemente a su orientación original">Volver al inicio</button>
           </div>
-          <div class="ctl" data-info="Graba en vídeo (MP4, sin cursor ni panel) exactamente un ciclo del movimiento elegido, con el eje, la duración y el sentido de arriba, en el <b>Formato del vídeo</b> elegido en la pestaña Exportar, y lo descarga al terminar. <b>Una vuelta</b> = 360° que arrancan y terminan quietos. <b>Continuo</b> = una vuelta a velocidad constante: el final empalma con el comienzo, así el vídeo se puede repetir en bucle sin salto. <b>Vaivén</b> = un vaivén completo de ida y vuelta. Deja un instante quieto al principio y al final. Pulsa otra vez para cortar antes.">
-            <div class="ctl-head"><span class="ctl-name">Vídeo del giro</span></div>
-            <button class="action-btn wide" id="btnRecordTurn" title="Graba exactamente un ciclo del giro y descarga el vídeo">● Grabar una vuelta</button>
-          </div>
         </section>
 
         <!-- ===== Exportar ===== -->
@@ -711,11 +734,8 @@
           </div>
 
           <div class="section-title">Vídeo</div>
-          <div class="ctl" style="border-top:none" data-info="Graba lo que se ve en la escena 3D (sin el panel) en un vídeo MP4 (H.264: lo abren el móvil, Instagram y los editores de vídeo; en navegadores que no pueden crear MP4 se guarda en WebM). Pulsa otra vez para detener y descargar. Puedes mover la cámara, cambiar el viento o arrastrar la tela mientras grabas. Para grabar exactamente una vuelta de la bolsa, usa <b>Grabar una vuelta</b> en la pestaña Escena (Ejes y giro).">
-            <button class="action-btn wide" id="btnRecord" title="Empieza a grabar la escena en vídeo">● Grabar vídeo</button>
-          </div>
-          <div class="ctl" data-info="Tamaño del vídeo (también para <b>Grabar una vuelta</b>). <b>Pantalla</b> = lo que se ve, al tamaño de la ventana. <b>1080p</b> = 1920×1080 horizontal (YouTube, presentaciones). <b>Cuadrado</b> = 1080×1080 (publicación de Instagram). <b>Vertical</b> = 1080×1920 (Reels, Stories, TikTok). Con un tamaño fijo, la escena en pantalla se recorta a esa forma para que encuadres la toma; el vídeo se graba a esa resolución exacta. No se puede cambiar mientras graba.">
-            <div class="ctl-head"><span class="ctl-name">Formato del vídeo</span></div>
+          <div class="ctl" style="border-top:none" data-info="Para grabar, pulsa <b>REC</b> (arriba a la izquierda de la escena, o la tecla R): graba todo lo que pase (giros, cámara, viento, arrastres) hasta que pulses <b>Stop</b>, y entonces descarga un único archivo <b>.mov</b> (QuickTime H.264; lo abren QuickTime, el móvil, Instagram y los editores). El botón, el panel y el cursor no salen en el vídeo. Tamaño del vídeo: <b>Pantalla</b> = lo que se ve, al tamaño de la ventana. <b>1080p</b> = 1920×1080 horizontal (YouTube, presentaciones). <b>Cuadrado</b> = 1080×1080 (publicación de Instagram). <b>Vertical</b> = 1080×1920 (Reels, Stories, TikTok). Con un tamaño fijo, la escena en pantalla se recorta a esa forma para que encuadres la toma; el vídeo se graba a esa resolución exacta. No se puede cambiar mientras graba.">
+            <div class="ctl-head"><span class="ctl-name">Formato del vídeo</span><span class="ctl-hint" style="margin-left:auto">graba con REC</span></div>
             <div class="seg seg-4" id="videoFormatSeg">
               <button type="button" data-format="screen" class="active">Pantalla</button>
               <button type="button" data-format="hd">1080p</button>
@@ -747,15 +767,16 @@
         <ol>
           <li><b>Arrastra la tela</b> con el ratón (o el dedo) para tirar de ella. Arrastra fuera de la tela para <b>girar la cámara</b>; la rueda (o pellizcar) acerca y aleja.</li>
           <li><b>Espacio</b> pausa y reanuda. La <b>línea de tiempo</b> de arriba permite volver atrás y seguir desde ahí.</li>
-          <li><b>Simulación</b>: objeto (bolsa, lámina, tela redonda, cojín), puntos fijos y obstáculo (mesa, silla, bicicleta…). <b>Material</b>: plástico, papel, seda, algodón… <b>Viento</b> y <b>Escena</b>: viento, fondo, luces, cámara, y ejes con giro de la bolsa para grabar (tecla <b>G</b>: girar / detener).</li>
+          <li><b>Simulación</b>: objeto (bolsa, lámina, tela redonda, cojín), puntos fijos y obstáculo (mesa, silla, bicicleta…). <b>Material</b>: plástico, papel, seda, algodón… <b>Viento</b> y <b>Escena</b>: viento, fondo, luces, cámara, y ejes con giro de la bolsa para grabar (tecla <b>G</b>: girar / detener). <b>REC</b> (arriba a la izquierda, tecla <b>R</b>) graba la escena en vídeo hasta que pulses Stop.</li>
           <li>El botón <b>(i)</b> junto a cada control explica qué hace.</li>
           <li><b>Exportar</b>: STL para imprimir en 3D (pausa primero), modelos GLB/OBJ, vídeo, y guardar o compartir la escena.</li>
         </ol>
         <button class="action-btn primary wide" id="btnGuideClose">Entendido</button>
       </div>
     </div>
+    <button class="rec-btn" id="btnRec" title="Empieza a grabar la escena en vídeo (tecla R)"><span class="rec-dot"></span>REC</button>
     <div class="stats-bar" id="statsBar">
-      Arrastra la bolsa para tirar • Espacio: Pausar • Órbita: Arrastrar fuera • Zoom: Rueda • G: Girar
+      Arrastra la bolsa para tirar • Espacio: Pausar • Órbita: Arrastrar fuera • Zoom: Rueda • G: Girar • R: Grabar
     </div>
   </div>
   <script type="module" src="/src/main.js"></script>

@@ -1216,14 +1216,17 @@ document.getElementById('btnExportObj').addEventListener('click', () => {
   downloadBlob(obj, `${baseName()}.obj`, 'text/plain');
 });
 
-const btnRecord = document.getElementById('btnRecord');
+// Recording works like QuickTime: REC starts, Stop ends and downloads one file with everything
+// in between (camera moves, spins, wind, drags). The button floats over the scene, outside the
+// canvas, so it never appears in the video.
+const btnRec = document.getElementById('btnRec');
 const recorder = createRecorder(renderer.domElement, {
   onStop: (blob, ext, mime) => downloadBlob(blob, `simulacion-${baseName()}-${stamp()}.${ext}`, mime),
 });
 let recordTimer = null;
 if (!recorder.supported) {
-  btnRecord.disabled = true;
-  btnRecord.title = 'Este navegador no permite grabar vídeo del lienzo';
+  btnRec.disabled = true;
+  btnRec.title = 'Este navegador no permite grabar vídeo del lienzo';
 }
 // Video formats: the screen as it is, or a fixed size. With a fixed size the view on screen is
 // framed to that shape (so you compose the shot), and the clip is drawn at exactly that size.
@@ -1238,67 +1241,65 @@ document.getElementById('videoFormatSeg').addEventListener('click', (e) => {
   fitCamera();
 });
 
-function stopRecording() {
+async function stopRecording() {
   if (!recorder.active) return;
-  recorder.stop();
-  recordSize = null;
-  fitCamera(); // back to the on-screen size
-  document.getElementById('videoFormatSeg').classList.remove('locked');
   clearInterval(recordTimer);
-  btnRecord.textContent = '● Grabar vídeo';
-  btnRecord.classList.remove('toggled');
-  btnRecordTurn.classList.remove('toggled');
-  btnRecordTurn.textContent = '● Grabar una vuelta';
+  recordTimer = null;
+  btnRec.disabled = true;
+  btnRec.innerHTML = '<span class="rec-dot"></span>Guardando…';
+  try {
+    await recorder.stop();
+  } finally {
+    recordSize = null;
+    fitCamera(); // back to the on-screen size
+    document.getElementById('videoFormatSeg').classList.remove('locked');
+    btnRec.disabled = false;
+    btnRec.classList.remove('recording');
+    btnRec.innerHTML = '<span class="rec-dot"></span>REC';
+    btnRec.title = 'Empieza a grabar la escena en vídeo (tecla R)';
+  }
 }
-function startRecording() {
+async function startRecording() {
+  if (recorder.active || recorder.busy) return;
   const f = VIDEO_FORMATS[videoFormat];
   const c = renderer.domElement;
-  // Exact pixels of the format, or the screen's own size rounded to even numbers; the size is
-  // kept for the whole clip (the on-screen frame keeps its size)
-  recordSize = f ? [...f] : recorder.evenSize(c.width, c.height);
+  // Exact pixels of the format, or the screen's own size clamped and rounded to even numbers;
+  // the size is kept for the whole clip (the on-screen frame keeps its size)
+  recordSize = f ? [...f] : recorder.evenSize(c.width, c.height, 1920);
   renderer.setPixelRatio(1);
   renderer.setSize(recordSize[0], recordSize[1], false);
   document.getElementById('videoFormatSeg').classList.add('locked');
-  // ~6 bits per pixel per second: about 12 Mbit/s at 1080p
-  recorder.start({ bitrate: f ? Math.round(f[0] * f[1] * 6) : 8e6 });
-  btnRecord.classList.add('toggled');
+  btnRec.classList.add('recording');
+  btnRec.title = 'Detiene la grabación y descarga el vídeo (tecla R)';
   const tick = () => {
     const s = Math.floor(recorder.seconds);
-    btnRecord.textContent = `■ Detener y descargar (${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')})`;
+    btnRec.innerHTML = `<span class="rec-dot"></span>Stop ${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   };
   tick();
   recordTimer = setInterval(tick, 500);
-}
-btnRecord.addEventListener('click', () => {
-  if (recorder.active) {
-    if (turntable.isRunning()) turntable.goHome(); // a recorded turn ends with the clip
-    stopRecording();
-    return;
+  // ~6 bits per pixel per second: about 12 Mbit/s at 1080p
+  const ok = await recorder.start({ bitrate: f ? Math.round(f[0] * f[1] * 6) : 8e6 });
+  if (!ok) {
+    clearInterval(recordTimer);
+    recordTimer = null;
+    recordSize = null;
+    fitCamera();
+    document.getElementById('videoFormatSeg').classList.remove('locked');
+    btnRec.classList.remove('recording');
+    btnRec.innerHTML = '<span class="rec-dot"></span>REC';
+    btnRec.title = 'Empieza a grabar la escena en vídeo (tecla R)';
   }
-  startRecording();
-});
-
-// One exact cycle of the turntable, recorded from start to end and downloaded
-const btnRecordTurn = document.getElementById('btnRecordTurn');
-if (!recorder.supported) {
-  btnRecordTurn.disabled = true;
-  btnRecordTurn.title = btnRecord.title;
 }
-btnRecordTurn.addEventListener('click', () => {
-  if (recorder.active) {
-    // Stopping early: cut the clip now and bring the bag back softly
-    stopRecording();
-    turntable.goHome();
-    return;
-  }
-  turntable.playOne({
-    onStart: () => {
-      startRecording();
-      btnRecordTurn.classList.add('toggled');
-      btnRecordTurn.textContent = '■ Detener grabación';
-    },
-    onEnd: stopRecording,
-  });
+const toggleRecording = () => {
+  if (recorder.active) stopRecording();
+  else if (!recorder.busy) startRecording();
+};
+btnRec.addEventListener('click', toggleRecording);
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'r' && e.key !== 'R') return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || !recorder.supported) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  toggleRecording();
 });
 
 function encodeF32(arr) {

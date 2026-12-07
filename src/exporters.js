@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js';
-import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
+import { Output, MovOutputFormat, BufferTarget, CanvasSource, Quality, canEncodeVideo } from 'mediabunny';
 
 /** Saves a Blob (or ArrayBuffer / string) as a file. */
 export function downloadBlob(data, filename, type = 'application/octet-stream') {
@@ -52,55 +52,52 @@ export function exportOBJ(clothMesh, obstacleGroup, includeObstacle, floorY) {
 }
 
 /**
- * Records the 3D canvas to a video file.
+ * Records the 3D canvas to a single video file (QuickTime-style REC -> Stop).
  *
- * Preferred: MP4 (H.264), encoded frame by frame with the browser's own video encoder
- * (WebCodecs) and packed with mp4-muxer. That is a plain MP4 that phones, Instagram and video
- * editors open. Browsers without WebCodecs H.264 fall back to MediaRecorder (MP4 if it can,
- * otherwise WebM). `onStop(blob, ext, mime)` receives the finished file.
+ * Preferred: QuickTime (.mov, H.264), encoded frame by frame with WebCodecs via `mediabunny`.
+ * Browsers without WebCodecs H.264 fall back to MediaRecorder (MP4 if supported, otherwise WebM).
+ * `onStop(blob, ext, mime)` receives the finished non-empty file.
  *
- * With WebCodecs, call `captureFrame()` right after each render: every drawn frame goes into
- * the video with its real time stamp, so the clip plays at the speed you saw.
+ * Call `captureFrame()` right after each render: every drawn frame goes into the video with its
+ * real timestamp, so the clip plays at the speed you saw.
  */
 export function createRecorder(canvas, { onStop }) {
   const hasWebCodecs = typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
   const hasMediaRecorder = typeof MediaRecorder !== 'undefined' && !!canvas.captureStream;
   let session = null; // the running recording
   let started = 0;
+  let stopping = false;
+  let cancelledWhileStarting = false;
 
-  // H.264 needs even sizes; level 5.2 covers up to 4096 x 2304
-  const avcCodec = 'avc1.640034';
-  const supportCache = new Map();
-  async function canEncode(w, h, bitrate) {
-    const key = `${w}x${h}`;
-    if (!supportCache.has(key)) {
-      supportCache.set(
-        key,
-        VideoEncoder.isConfigSupported({ codec: avcCodec, width: w, height: h, bitrate, framerate: 60 })
-          .then((r) => !!r.supported)
-          .catch(() => false)
-      );
-    }
-    return supportCache.get(key);
-  }
-
-  function startWebCodecs(w, h, bitrate) {
-    const muxer = new Muxer({
-      target: new ArrayBufferTarget(),
-      video: { codec: 'avc', width: w, height: h, frameRate: 60 },
-      fastStart: 'in-memory', // index at the start: plays and uploads everywhere
-      firstTimestampBehavior: 'offset',
+  async function startMediabunny(w, h, bitrate) {
+    const target = new BufferTarget();
+    const output = new Output({
+      format: new MovOutputFormat({ fastStart: 'in-memory' }),
+      target,
     });
-    const s = { kind: 'mp4', w, h, muxer, frames: 0, t0: -1, lastKey: -1e9, failed: false };
-    s.encoder = new VideoEncoder({
-      output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-      error: (e) => {
-        console.warn('Video encoder error', e);
-        s.failed = true;
-      },
+    const source = new CanvasSource(canvas, {
+      codec: 'avc',
+      quality: new Quality({ bitrate: Math.round(bitrate) }),
+      alpha: 'discard',
+      latencyMode: 'quality',
     });
-    s.encoder.configure({ codec: avcCodec, width: w, height: h, bitrate, framerate: 60, latencyMode: 'quality' });
-    return s;
+    output.addVideoTrack(source);
+    await output.start();
+    return {
+      kind: 'mov',
+      w,
+      h,
+      output,
+      target,
+      source,
+      frames: 0,
+      inFlight: 0,
+      lastAdd: Promise.resolve(),
+      t0: -1,
+      lastTs: -1,
+      failed: false,
+      error: null,
+    };
   }
 
   function startMediaRecorder(bitrate) {
@@ -108,14 +105,26 @@ export function createRecorder(canvas, { onStop }) {
       (m) => MediaRecorder.isTypeSupported(m)
     );
     const stream = canvas.captureStream(60);
-    const s = { kind: 'mr', chunks: [], stream, mime: mime?.startsWith('video/mp4') ? 'video/mp4' : 'video/webm' };
+    const s = {
+      kind: 'mr',
+      chunks: [],
+      stream,
+      mime: mime?.startsWith('video/mp4') ? 'video/mp4' : 'video/webm',
+      resolveStop: null,
+    };
     s.rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: bitrate } : undefined);
     s.rec.ondataavailable = (e) => {
       if (e.data && e.data.size) s.chunks.push(e.data);
     };
     s.rec.onstop = () => {
       stream.getTracks().forEach((t) => t.stop());
-      onStop(new Blob(s.chunks, { type: s.mime }), s.mime === 'video/mp4' ? 'mp4' : 'webm', s.mime);
+      const blob = new Blob(s.chunks, { type: s.mime });
+      if (!s.chunks.length || !blob.size) {
+        window.alert('No se pudo grabar el vídeo: el navegador no entregó ningún cuadro.');
+      } else {
+        onStop(blob, s.mime === 'video/mp4' ? 'mp4' : 'webm', s.mime);
+      }
+      s.resolveStop?.();
     };
     s.rec.start(250);
     return s;
@@ -125,57 +134,145 @@ export function createRecorder(canvas, { onStop }) {
     get active() {
       return !!session;
     },
+    get busy() {
+      return stopping || session?.kind === 'pending';
+    },
     get seconds() {
-      return session ? (performance.now() - started) / 1000 : 0;
+      return session && session.kind !== 'pending' ? (performance.now() - started) / 1000 : 0;
     },
     supported: hasWebCodecs || hasMediaRecorder,
-    /** Size the canvas must have while recording: even numbers for H.264. */
-    evenSize: (w, h) => [Math.max(2, w - (w % 2)), Math.max(2, h - (h % 2))],
-    /** Starts recording; resolves once it really started (checking the encoder takes a moment). */
+    /** Size the canvas must have while recording: even numbers and bounded for H.264. */
+    evenSize(w, h, maxDim = 1920) {
+      const m = Math.max(w, h);
+      const scale = m > maxDim ? maxDim / m : 1;
+      const rw = Math.max(2, Math.floor(w * scale));
+      const rh = Math.max(2, Math.floor(h * scale));
+      return [rw - (rw % 2), rh - (rh % 2)];
+    },
+    /** Starts recording; resolves to true once started (false if cancelled or unsupported). */
     async start({ bitrate = 8e6 } = {}) {
+      if (session || stopping) return false;
       const w = canvas.width, h = canvas.height;
       session = { kind: 'pending' };
       started = performance.now();
-      const mp4 = hasWebCodecs && w % 2 === 0 && h % 2 === 0 && (await canEncode(w, h, bitrate));
-      if (!session) return; // stopped while checking
-      session = mp4 ? startWebCodecs(w, h, bitrate) : hasMediaRecorder ? startMediaRecorder(bitrate) : null;
+      cancelledWhileStarting = false;
+
+      let canMov = false;
+      if (hasWebCodecs && w >= 2 && h >= 2 && w % 2 === 0 && h % 2 === 0) {
+        try {
+          canMov = await canEncodeVideo('avc', {
+            width: w,
+            height: h,
+            quality: new Quality({ bitrate: Math.round(bitrate) }),
+          });
+        } catch {
+          canMov = false;
+        }
+      }
+
+      if (cancelledWhileStarting || !session) {
+        session = null;
+        return false;
+      }
+
+      let nextSession = null;
+      if (canMov) {
+        try {
+          nextSession = await startMediabunny(w, h, bitrate);
+          if (cancelledWhileStarting) {
+            await nextSession.output.cancel().catch(() => {});
+            session = null;
+            return false;
+          }
+        } catch (e) {
+          console.warn('Mediabunny start failed, falling back to MediaRecorder', e);
+          nextSession = null;
+        }
+      }
+
+      if (!nextSession && hasMediaRecorder) {
+        nextSession = startMediaRecorder(bitrate);
+      }
+
+      session = nextSession;
       started = performance.now();
+      return !!session;
     },
-    /** Adds the frame just drawn on the canvas (WebCodecs recordings only). */
+    /** Adds the frame just drawn on the canvas (WebCodecs / Mediabunny recordings only). */
     captureFrame() {
       const s = session;
-      if (!s || s.kind !== 'mp4' || s.failed || s.encoder.state !== 'configured') return;
+      if (!s || s.kind !== 'mov' || s.failed || stopping) return;
       if (canvas.width !== s.w || canvas.height !== s.h) return; // size changed for a moment: skip
-      if (s.encoder.encodeQueueSize > 4) return; // the encoder is behind: drop this frame
+      if (s.inFlight >= 2) return; // encoder is behind: drop this frame cleanly
       const now = performance.now();
       if (s.t0 < 0) s.t0 = now;
-      const ts = Math.round((now - s.t0) * 1000); // microseconds
-      const frame = new VideoFrame(canvas, { timestamp: ts });
-      const key = ts - s.lastKey >= 2e6; // a key frame every 2 s
-      if (key) s.lastKey = ts;
-      s.encoder.encode(frame, { keyFrame: key });
-      frame.close();
+      let ts = (now - s.t0) / 1000;
+      if (s.lastTs >= 0 && ts <= s.lastTs) ts = s.lastTs + 0.001; // strictly increasing
+      const duration = s.lastTs >= 0 ? Math.max(0.001, ts - s.lastTs) : 1 / 60;
+      s.lastTs = ts;
+
+      s.inFlight++;
       s.frames++;
+      try {
+        s.lastAdd = s.source
+          .add(ts, duration)
+          .catch((e) => {
+            console.warn('Video frame error', e);
+            s.failed = true;
+            s.error = e;
+          })
+          .finally(() => {
+            s.inFlight--;
+          });
+      } catch (e) {
+        console.warn('Video capture error', e);
+        s.inFlight--;
+        s.frames--;
+        s.failed = true;
+        s.error = e;
+      }
     },
-    stop() {
+    async stop() {
+      if (stopping) return;
       const s = session;
-      session = null;
-      if (!s || s.kind === 'pending') return;
-      if (s.kind === 'mr') {
-        s.rec.stop();
+      if (!s) return;
+      if (s.kind === 'pending') {
+        cancelledWhileStarting = true;
+        session = null;
         return;
       }
-      s.encoder
-        .flush()
-        .then(() => {
-          s.encoder.close();
-          s.muxer.finalize();
-          onStop(new Blob([s.muxer.target.buffer], { type: 'video/mp4' }), 'mp4', 'video/mp4');
-        })
-        .catch((e) => {
-          console.warn(e);
-          window.alert(`No se pudo terminar el vídeo: ${e.message ?? e}`);
-        });
+      stopping = true;
+      session = null;
+      try {
+        if (s.kind === 'mr') {
+          await new Promise((resolve) => {
+            s.resolveStop = resolve;
+            s.rec.stop();
+          });
+          return;
+        }
+        await s.lastAdd;
+        if (s.frames === 0) {
+          await s.output.cancel().catch(() => {});
+          return;
+        }
+        if (s.failed) {
+          await s.output.cancel().catch(() => {});
+          throw s.error ?? new Error('falló la codificación de vídeo');
+        }
+        s.source.close();
+        await s.output.finalize();
+        const buf = s.target.buffer;
+        if (!buf || !buf.byteLength) {
+          throw new Error('el navegador no entregó ningún cuadro de vídeo');
+        }
+        onStop(new Blob([buf], { type: 'video/quicktime' }), 'mov', 'video/quicktime');
+      } catch (e) {
+        console.warn(e);
+        window.alert(`No se pudo terminar el vídeo: ${e?.message ?? e}`);
+      } finally {
+        stopping = false;
+      }
     },
   };
 }

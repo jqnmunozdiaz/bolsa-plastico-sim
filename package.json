@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "manifold-3d": "3.5.4",
-    "mp4-muxer": "^5.2.2",
+    "mediabunny": "^1.66.5",
     "three": "^0.170.0"
   },
   "devDependencies": {
