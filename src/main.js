@@ -1230,7 +1230,7 @@ if (!recorder.supported) {
 }
 // Video formats: the screen as it is, or a fixed size. With a fixed size the view on screen is
 // framed to that shape (so you compose the shot), and the clip is drawn at exactly that size.
-const VIDEO_FORMATS = { screen: null, hd: [1920, 1080], square: [1080, 1080], vertical: [1080, 1920] };
+const VIDEO_FORMATS = { screen: null, hd: [1920, 1080], uhd: [3840, 2160], square: [1440, 1440], vertical: [1080, 1920] };
 let videoFormat = 'screen';
 let recordSize = null; // canvas pixels while recording (fixed, even numbers for H.264)
 document.getElementById('videoFormatSeg').addEventListener('click', (e) => {
@@ -1263,9 +1263,9 @@ async function startRecording() {
   if (recorder.active || recorder.busy) return;
   const f = VIDEO_FORMATS[videoFormat];
   const c = renderer.domElement;
-  // Exact pixels of the format, or the screen's own size clamped and rounded to even numbers;
-  // the size is kept for the whole clip (the on-screen frame keeps its size)
-  recordSize = f ? [...f] : recorder.evenSize(c.width, c.height, 1920);
+  // Exact pixels of the format, or the screen's own size upscaled to at least 1920px long edge
+  // (up to 2560px) and rounded to even numbers; kept for the whole clip
+  recordSize = f ? [...f] : recorder.evenSize(c.width, c.height, 2560, 1920);
   renderer.setPixelRatio(1);
   renderer.setSize(recordSize[0], recordSize[1], false);
   document.getElementById('videoFormatSeg').classList.add('locked');
@@ -1277,8 +1277,9 @@ async function startRecording() {
   };
   tick();
   recordTimer = setInterval(tick, 500);
-  // ~6 bits per pixel per second: about 12 Mbit/s at 1080p
-  const ok = await recorder.start({ bitrate: f ? Math.round(f[0] * f[1] * 6) : 8e6 });
+  // High-bitrate variable H.264 (~12 bits/px/s, 18–50 Mbit/s) for crisp gradients and smooth 60 FPS motion
+  const bitrate = Math.min(50e6, Math.max(18e6, Math.round(recordSize[0] * recordSize[1] * 12)));
+  const ok = await recorder.start({ bitrate });
   if (!ok) {
     clearInterval(recordTimer);
     recordTimer = null;
@@ -1500,6 +1501,10 @@ function animate(now = performance.now()) {
   const elapsed = Math.min(0.1, Math.max(0, (now - lastFrameTime) / 1000));
   lastFrameTime = now;
 
+  const fixedFps = recorder.isFixedFps;
+  if (fixedFps && recorder.isBackpressured) return;
+  const frameDt = fixedFps ? PHYS_DT : elapsed;
+
   advancePinTween();
   if (!paused) {
     if (solver.isWarmingUp()) {
@@ -1517,6 +1522,25 @@ function animate(now = performance.now()) {
         refreshTimeline();
       }
       refreshStatus();
+    } else if (fixedFps) {
+      // Fixed-timestep 60 FPS recording: finish any partial step and run one full 1/60 s step per frame
+      if (stepInProgress) {
+        while (stepInProgress.k < stepInProgress.n) solver.substep(stepInProgress.k++);
+        solver.endStep();
+        simTime += stepInProgress.dt;
+        stepInProgress = null;
+      } else {
+        const dt = PHYS_DT * simSpeed;
+        solver.beginStep(dt);
+        for (let k = 0; k < solver._st.substeps; k++) solver.substep(k);
+        solver.endStep();
+        simTime += dt;
+      }
+      syncGeometry();
+      if (++frameCounter % 2 === 0) {
+        history.record(simTime);
+        refreshTimeline();
+      }
     } else {
       // One 1/60 s physics step per 1/60 s of real time, so the bag moves at the same pace on
       // 60, 120 or 144 Hz screens (at most one step per frame: slow meshes run in slow motion)
@@ -1549,7 +1573,7 @@ function animate(now = performance.now()) {
   }
 
   updatePinMarkers();
-  turntable.update(elapsed);
+  turntable.update(frameDt);
   controls.update();
   if (simpleView) simpleMaterial.color.copy(bagMaterial.color);
   renderer.render(scene, camera);

@@ -77,11 +77,12 @@ export function createRecorder(canvas, { onStop }) {
     });
     const source = new CanvasSource(canvas, {
       codec: 'avc',
-      quality: new Quality({ bitrate: Math.round(bitrate) }),
+      quality: new Quality({ bitrate: Math.round(bitrate), bitrateMode: 'variable' }),
       alpha: 'discard',
       latencyMode: 'quality',
+      keyFrameInterval: 2,
     });
-    output.addVideoTrack(source);
+    output.addVideoTrack(source, { frameRate: 60 });
     await output.start();
     return {
       kind: 'mov',
@@ -93,8 +94,6 @@ export function createRecorder(canvas, { onStop }) {
       frames: 0,
       inFlight: 0,
       lastAdd: Promise.resolve(),
-      t0: -1,
-      lastTs: -1,
       failed: false,
       error: null,
     };
@@ -137,20 +136,28 @@ export function createRecorder(canvas, { onStop }) {
     get busy() {
       return stopping || session?.kind === 'pending';
     },
+    get isFixedFps() {
+      return session?.kind === 'mov' && !stopping;
+    },
+    get isBackpressured() {
+      return session?.kind === 'mov' && session.inFlight >= 4;
+    },
     get seconds() {
-      return session && session.kind !== 'pending' ? (performance.now() - started) / 1000 : 0;
+      if (!session || session.kind === 'pending') return 0;
+      return session.kind === 'mov' ? session.frames / 60 : (performance.now() - started) / 1000;
     },
     supported: hasWebCodecs || hasMediaRecorder,
-    /** Size the canvas must have while recording: even numbers and bounded for H.264. */
-    evenSize(w, h, maxDim = 1920) {
-      const m = Math.max(w, h);
-      const scale = m > maxDim ? maxDim / m : 1;
-      const rw = Math.max(2, Math.floor(w * scale));
-      const rh = Math.max(2, Math.floor(h * scale));
+    /** Size the canvas must have while recording: even numbers, optionally upscaled/clamped for H.264. */
+    evenSize(w, h, maxDim = 2560, minLongEdge = 0) {
+      const m = Math.max(w, h) || 2;
+      let scale = m > maxDim ? maxDim / m : 1;
+      if (minLongEdge > 0 && m < minLongEdge) scale = Math.min(maxDim / m, minLongEdge / m);
+      const rw = Math.max(2, Math.round(w * scale));
+      const rh = Math.max(2, Math.round(h * scale));
       return [rw - (rw % 2), rh - (rh % 2)];
     },
     /** Starts recording; resolves to true once started (false if cancelled or unsupported). */
-    async start({ bitrate = 8e6 } = {}) {
+    async start({ bitrate = 18e6 } = {}) {
       if (session || stopping) return false;
       const w = canvas.width, h = canvas.height;
       session = { kind: 'pending' };
@@ -163,7 +170,9 @@ export function createRecorder(canvas, { onStop }) {
           canMov = await canEncodeVideo('avc', {
             width: w,
             height: h,
-            quality: new Quality({ bitrate: Math.round(bitrate) }),
+            frameRate: 60,
+            quality: new Quality({ bitrate: Math.round(bitrate), bitrateMode: 'variable' }),
+            latencyMode: 'quality',
           });
         } catch {
           canMov = false;
@@ -198,18 +207,13 @@ export function createRecorder(canvas, { onStop }) {
       started = performance.now();
       return !!session;
     },
-    /** Adds the frame just drawn on the canvas (WebCodecs / Mediabunny recordings only). */
+    /** Adds the frame just drawn on the canvas at constant 60 FPS (Mediabunny recordings only). */
     captureFrame() {
       const s = session;
       if (!s || s.kind !== 'mov' || s.failed || stopping) return;
       if (canvas.width !== s.w || canvas.height !== s.h) return; // size changed for a moment: skip
-      if (s.inFlight >= 2) return; // encoder is behind: drop this frame cleanly
-      const now = performance.now();
-      if (s.t0 < 0) s.t0 = now;
-      let ts = (now - s.t0) / 1000;
-      if (s.lastTs >= 0 && ts <= s.lastTs) ts = s.lastTs + 0.001; // strictly increasing
-      const duration = s.lastTs >= 0 ? Math.max(0.001, ts - s.lastTs) : 1 / 60;
-      s.lastTs = ts;
+      const ts = s.frames / 60;
+      const duration = 1 / 60;
 
       s.inFlight++;
       s.frames++;
