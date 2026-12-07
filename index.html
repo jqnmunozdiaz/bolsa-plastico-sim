@@ -124,6 +124,7 @@
     .tabs button:hover { color: var(--ink); }
     .tabs button.active { background: #fff; color: var(--accent-dark); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1); }
     .tab-pane[hidden] { display: none; }
+    canvas.no-cursor { cursor: none !important; }
     .section-title {
       margin: 10px 0 2px;
       font-size: 10px;
@@ -633,6 +634,45 @@
             <button class="action-btn" id="btnScreenshot" title="Descarga lo que se ve ahora como imagen PNG">Captura PNG</button>
             <button class="action-btn" id="btnResetScene" title="Vuelve al fondo, luces, colores y vista por defecto">Restablecer escena</button>
           </div>
+          <div class="ctl ctl-check" data-info="Esconde la flecha del ratón mientras está sobre la escena, para grabar la pantalla sin que se vea. El botón <b>Grabar vídeo</b> (pestaña Exportar) ya graba solo la escena, sin cursor ni panel.">
+            <div class="ctl-head"><label for="chkHideCursor">Ocultar el cursor sobre la escena</label><input type="checkbox" id="chkHideCursor" /></div>
+          </div>
+
+          <div class="section-title">Ejes y giro</div>
+          <div class="ctl ctl-check" data-info="Dibuja los ejes por el centro de la bolsa, como en Fusion: <b>X</b> (rojo) a la derecha, <b>Y</b> (verde) hacia el fondo y <b>Z</b> (azul) hacia arriba, igual que en el STL. Haz clic en un eje para elegirlo como eje de giro. Los ejes salen en el vídeo si están visibles.">
+            <div class="ctl-head"><label for="chkAxes">Mostrar ejes X, Y, Z</label><input type="checkbox" id="chkAxes" /></div>
+          </div>
+          <div class="ctl" data-info="Eje sobre el que gira la bolsa (pasa por su centro). También puedes elegirlo haciendo clic en el eje dibujado. La bolsa gira junto con sus puntos fijos y el obstáculo; la física sigue funcionando, así que se sigue moviendo con el viento mientras gira.">
+            <div class="ctl-head"><span class="ctl-name">Eje de giro</span></div>
+            <div class="seg" id="axisSeg">
+              <button type="button" data-axis="x" style="color:#dc2626">X</button>
+              <button type="button" data-axis="y" style="color:#16a34a">Y</button>
+              <button type="button" data-axis="z" style="color:#2563eb" class="active">Z</button>
+            </div>
+          </div>
+          <div class="ctl" data-info="<b>Una vuelta</b> = 360° que arrancan y terminan suaves. <b>Continuo</b> = gira sin parar (en bucle) hasta que lo detienes; acelera y frena con suavidad. <b>Vaivén</b> = se mece a un lado y al otro, como movida por el aire.">
+            <div class="ctl-head"><span class="ctl-name">Movimiento</span></div>
+            <div class="seg" id="spinModeSeg">
+              <button type="button" data-spin="once" class="active">Una vuelta</button>
+              <button type="button" data-spin="loop">Continuo</button>
+              <button type="button" data-spin="sway">Vaivén</button>
+            </div>
+          </div>
+          <div class="ctl" data-info="Segundos que tarda una vuelta completa (o un vaivén de ida y vuelta). <b>Menos</b> = más rápido. Puedes cambiarlo mientras gira: la velocidad cambia de forma gradual.">
+            <div class="ctl-head"><label for="sliderSpinPeriod">Duración de una vuelta</label></div>
+            <input type="range" id="sliderSpinPeriod" min="2" max="60" step="1" value="12" data-unit="s" />
+          </div>
+          <div class="ctl" id="swayAmpCtl" hidden data-info="Cuánto se inclina la bolsa hacia cada lado en el vaivén.">
+            <div class="ctl-head"><label for="sliderSwayAmp">Amplitud del vaivén</label></div>
+            <input type="range" id="sliderSwayAmp" min="5" max="90" step="5" value="30" data-unit="°" />
+          </div>
+          <div class="ctl ctl-check" data-info="Gira en el sentido contrario.">
+            <div class="ctl-head"><label for="chkSpinReverse">Sentido inverso</label><input type="checkbox" id="chkSpinReverse" /></div>
+          </div>
+          <div class="btn-row" style="margin-top:6px">
+            <button class="action-btn" id="btnSpin" title="Empieza o detiene el giro (tecla G)">▶ Girar</button>
+            <button class="action-btn" id="btnSpinHome" title="Lleva la bolsa suavemente a su orientación original">Volver al inicio</button>
+          </div>
         </section>
 
         <!-- ===== Exportar ===== -->
@@ -692,7 +732,7 @@
         <ol>
           <li><b>Arrastra la tela</b> con el ratón (o el dedo) para tirar de ella. Arrastra fuera de la tela para <b>girar la cámara</b>; la rueda (o pellizcar) acerca y aleja.</li>
           <li><b>Espacio</b> pausa y reanuda. La <b>línea de tiempo</b> de arriba permite volver atrás y seguir desde ahí.</li>
-          <li><b>Simulación</b>: objeto (bolsa, lámina, tela redonda, cojín), puntos fijos y obstáculo (mesa, silla, bicicleta…). <b>Material</b>: plástico, papel, seda, algodón… <b>Viento</b> y <b>Escena</b>: viento, fondo, luces y cámara.</li>
+          <li><b>Simulación</b>: objeto (bolsa, lámina, tela redonda, cojín), puntos fijos y obstáculo (mesa, silla, bicicleta…). <b>Material</b>: plástico, papel, seda, algodón… <b>Viento</b> y <b>Escena</b>: viento, fondo, luces, cámara, y ejes con giro de la bolsa para grabar (tecla <b>G</b>: girar / detener).</li>
           <li>El botón <b>(i)</b> junto a cada control explica qué hace.</li>
           <li><b>Exportar</b>: STL para imprimir en 3D (pausa primero), modelos GLB/OBJ, vídeo, y guardar o compartir la escena.</li>
         </ol>
@@ -700,7 +740,7 @@
       </div>
     </div>
     <div class="stats-bar" id="statsBar">
-      Arrastra la bolsa para tirar • Espacio: Pausar • Órbita: Arrastrar fuera • Zoom: Rueda
+      Arrastra la bolsa para tirar • Espacio: Pausar • Órbita: Arrastrar fuera • Zoom: Rueda • G: Girar
     </div>
   </div>
   <script type="module" src="/src/main.js"></script>

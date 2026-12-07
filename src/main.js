@@ -11,6 +11,7 @@ import { setupPanel, getControlValue, setControlValue } from './panel.js';
 import { setupAppearance } from './appearance.js';
 import { setupMaterials } from './materials.js';
 import { setupCollider } from './collider.js';
+import { setupTurntable } from './turntable.js';
 import { exportGLB, exportOBJ, createRecorder, downloadBlob } from './exporters.js';
 import { transferState } from './remesh.js';
 
@@ -83,7 +84,11 @@ roomEnv.dispose();
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0.0, 0.32, 0.0);
 controls.enableDamping = true;
-controls.dampingFactor = 0.06;
+// Low damping + slower rotation: the view keeps gliding after you let go and eases to a stop,
+// instead of following every jerk of the mouse
+controls.dampingFactor = 0.035;
+controls.rotateSpeed = 0.65;
+controls.zoomSpeed = 0.7;
 controls.minDistance = 0.45;
 controls.maxDistance = 3.0;
 controls.update();
@@ -173,10 +178,17 @@ const bagMaterial = new THREE.MeshPhysicalMaterial({
 const simpleMaterial = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, flatShading: true });
 let simpleView = false;
 
+// Everything that turns with the bag on the turntable (bag, fixed points, obstacle). Turning is
+// only visual: the physics keeps its own frame, so points picked with the mouse are converted.
+const turnGroup = new THREE.Group();
+turnGroup.name = 'giro';
+scene.add(turnGroup);
+const toSim = (worldPoint) => turnGroup.worldToLocal(worldPoint.clone());
+
 const bagMesh = new THREE.Mesh(new THREE.BufferGeometry(), bagMaterial);
 bagMesh.castShadow = true;
 bagMesh.receiveShadow = true;
-scene.add(bagMesh);
+turnGroup.add(bagMesh);
 
 // Optional wireframe overlay
 const wireMat = new THREE.MeshBasicMaterial({
@@ -187,7 +199,7 @@ const wireMat = new THREE.MeshBasicMaterial({
 });
 const wireMesh = new THREE.Mesh(bagMesh.geometry, wireMat);
 wireMesh.visible = false;
-scene.add(wireMesh);
+turnGroup.add(wireMesh);
 
 // Material sliders are shown in friendly units; the solver works in SI units
 const UNIT = {
@@ -399,6 +411,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
   const hits = raycaster.intersectObject(bagMesh);
   if (hits.length > 0) {
     const hit = hits[0];
+    const hp = toSim(hit.point); // the same point in the physics frame
     const triIdx = hit.faceIndex;
     const i0 = bagData.indices[3 * triIdx];
     const i1 = bagData.indices[3 * triIdx + 1];
@@ -407,9 +420,9 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     let bestV = i0;
     let bestDist = Infinity;
     for (const v of candidates) {
-      const dx = solver.pos[3 * v] - hit.point.x;
-      const dy = solver.pos[3 * v + 1] - hit.point.y;
-      const dz = solver.pos[3 * v + 2] - hit.point.z;
+      const dx = solver.pos[3 * v] - hp.x;
+      const dy = solver.pos[3 * v + 1] - hp.y;
+      const dz = solver.pos[3 * v + 2] - hp.z;
       const d2 = dx * dx + dy * dy + dz * dz;
       if (d2 < bestDist) {
         bestDist = d2;
@@ -427,9 +440,9 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     camera.getWorldDirection(camDir);
     dragPlane.setFromNormalAndCoplanarPoint(camDir.negate(), hit.point);
 
-    solver.dragTarget[0] = hit.point.x;
-    solver.dragTarget[1] = hit.point.y;
-    solver.dragTarget[2] = hit.point.z;
+    solver.dragTarget[0] = hp.x;
+    solver.dragTarget[1] = hp.y;
+    solver.dragTarget[2] = hp.z;
 
     if (solver.pinned[bestV]) {
       // Dragging a fixed point moves its whole group (a handle, a corner clip, an edge…)
@@ -438,13 +451,13 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
       const group = groupName
         ? solver.pinGroups[groupName].filter((i) => solver.pinned[i])
         : verticesNear(bestV, Math.max(0.03, 2.5 * solver.meanEdge), true);
-      startPinDrag(group, hit.point);
+      startPinDrag(group, hp);
       if (mouseTool === 'pin') pinClick = { x: e.clientX, y: e.clientY, cluster: group, wasPinned: true };
     } else if (mouseTool === 'pin') {
       // Fix a small patch where you click; keep the button down to carry it somewhere else
       const cluster = verticesNear(bestV, Math.max(0.012, 1.2 * solver.meanEdge), false);
       solver.pinVertices(cluster);
-      startPinDrag(cluster, hit.point);
+      startPinDrag(cluster, hp);
       pinClick = { x: e.clientX, y: e.clientY, cluster, wasPinned: false };
       pinsChangedByHand();
     } else {
@@ -457,9 +470,9 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
       const patch = [];
       for (let i = 0; i < solver.numVerts; i++) {
         if (solver.pinned[i]) continue;
-        const ox = solver.pos[3 * i] - hit.point.x;
-        const oy = solver.pos[3 * i + 1] - hit.point.y;
-        const oz = solver.pos[3 * i + 2] - hit.point.z;
+        const ox = solver.pos[3 * i] - hp.x;
+        const oy = solver.pos[3 * i + 1] - hp.y;
+        const oz = solver.pos[3 * i + 2] - hp.z;
         const d2 = ox * ox + oy * oy + oz * oz;
         if (d2 < rSq) {
           const w = Math.pow(1 - Math.sqrt(d2) / radius, 1.4);
@@ -481,9 +494,10 @@ window.addEventListener('pointermove', (e) => {
   }
   raycaster.setFromCamera(pointer, camera);
   if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
-    solver.dragTarget[0] = dragIntersect.x;
-    solver.dragTarget[1] = dragIntersect.y;
-    solver.dragTarget[2] = dragIntersect.z;
+    const sp = toSim(dragIntersect);
+    solver.dragTarget[0] = sp.x;
+    solver.dragTarget[1] = sp.y;
+    solver.dragTarget[2] = sp.z;
     grabDot.position.copy(dragIntersect);
   }
 });
@@ -1039,12 +1053,12 @@ function updatePinMarkers() {
   if (!solver) return;
   if (!pinMarkers || pinMarkers.instanceMatrix.count < solver.numVerts) {
     if (pinMarkers) {
-      scene.remove(pinMarkers);
+      turnGroup.remove(pinMarkers);
       pinMarkers.dispose();
     }
     pinMarkers = new THREE.InstancedMesh(pinMarkerGeo, pinMarkerMat, solver.numVerts);
     pinMarkers.frustumCulled = false;
-    scene.add(pinMarkers);
+    turnGroup.add(pinMarkers);
   }
   let n = 0;
   if (showPins) {
@@ -1132,6 +1146,23 @@ const appearance = setupAppearance({
 });
 setupMaterials(appearance);
 collider = setupCollider({ scene, floorY: SOLVER_FIXED.floorY, getSolver: () => solver });
+turnGroup.add(collider.group); // the obstacle turns with the bag
+
+// ---- Axes and turntable (for filming) ----
+const bagBox = new THREE.Box3();
+const turntable = setupTurntable({
+  scene, camera, renderer, turnGroup,
+  getBagCenter: (out) => {
+    bagData.geometry.computeBoundingBox();
+    bagBox.copy(bagData.geometry.boundingBox);
+    return turnGroup.localToWorld(bagBox.getCenter(out));
+  },
+  isBusy: () => isDraggingBag,
+});
+// Hide the mouse pointer over the scene (for screen recordings)
+document.getElementById('chkHideCursor').addEventListener('change', (e) => {
+  renderer.domElement.classList.toggle('no-cursor', e.target.checked);
+});
 buildObject('bag');
 
 // ---- First-time guide ----
@@ -1440,6 +1471,7 @@ function animate(now = performance.now()) {
   }
 
   updatePinMarkers();
+  turntable.update(elapsed);
   controls.update();
   if (simpleView) simpleMaterial.color.copy(bagMaterial.color);
   renderer.render(scene, camera);
